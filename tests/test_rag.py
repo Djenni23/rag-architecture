@@ -208,6 +208,50 @@ def test_excluded_collections_are_not_loaded():
         assert [d.metadata["filename"] for d in mine] == ["mine.md"]
 
 
+def test_one_visitors_documents_do_not_reach_anothers_index():
+    """The shared deployment lets anyone upload, which only works if the
+    uploads stay apart.
+
+    One container serves every visitor. Each session is given a folder of
+    its own and indexed with it; what must never happen is a document
+    written by one session turning up in another's answers - where its
+    owner could not even see it to delete it.
+    """
+    import tempfile
+
+    from rag.config import RAGConfig
+    from rag.pipeline import RAGPipeline
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shared = root / "corpus" / "course"
+        shared.mkdir(parents=True)
+        (shared / "deck.md").write_text(
+            "Retrieval augmented generation. " * 60, encoding="utf-8"
+        )
+
+        rooms = {}
+        for who, secret in (("alice", "Alice keeps her passport number here. "),
+                            ("bob", "Bob wrote about his landlord. ")):
+            room = root / who / "custom"
+            room.mkdir(parents=True)
+            (room / f"{who}.md").write_text(secret * 60, encoding="utf-8")
+            rooms[who] = room
+
+        config = RAGConfig.naive()
+        config.embedding.backend = "hashing"
+        indexed = RAGPipeline(config, label="naive").index(
+            root / "corpus", persist=False, extra_dirs=(rooms["alice"],)
+        )
+
+        names = {c.metadata.get("filename") for c in indexed.chunks}
+        assert "alice.md" in names, "the visitor's own document was not indexed"
+        assert "bob.md" not in names, "another visitor's document leaked in"
+
+        text = " ".join(c.text for c in indexed.chunks)
+        assert "landlord" not in text
+
+
 # -------------------------------------------------------------- topic mining
 def test_phrases_do_not_bridge_dropped_words():
     assert "rank fusion" in phrases(["reciprocal", "rank", "fusion"])

@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from typing import Protocol, runtime_checkable
+from functools import lru_cache
+from typing import Any, Protocol, runtime_checkable
 
 from .config import RerankConfig
 from .query import tokenize, treat_query
@@ -39,15 +40,21 @@ class Reranker(Protocol):
     ) -> list[ScoredChunk]: ...
 
 
+@lru_cache(maxsize=2)
+def _shared_cross_encoder(model_name: str) -> Any:
+    """One copy per process; see the note in embeddings.py."""
+    from sentence_transformers import CrossEncoder
+
+    return CrossEncoder(model_name)
+
+
 class CrossEncoderReranker:
     """Transformer cross-encoder: reads (query, chunk) pairs jointly."""
 
     name = "cross-encoder"
 
     def __init__(self, config: RerankConfig) -> None:
-        from sentence_transformers import CrossEncoder
-
-        self.model = CrossEncoder(config.model_name)
+        self.model = _shared_cross_encoder(config.model_name)
         self.model_name = config.model_name
 
     def rerank(self, query: str, candidates: list[ScoredChunk], top_k: int) -> list[ScoredChunk]:

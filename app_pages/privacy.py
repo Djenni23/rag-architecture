@@ -26,13 +26,25 @@ if PUBLIC_DEMO:
 **You are using the shared public demo.** It runs on a server that does not
 belong to you, and every visitor shares it.
 
-### Nothing of yours is stored here, because nothing can be added
+### Documents you add here
 
-Uploading is switched off on this deployment. The corpus is fixed - the
-course slide deck that ships with the repository - and it is the same for
-everyone. That is deliberate: one machine serves every visitor, so a
-document uploaded here would sit on a disk the next visitor can read from
-and delete.
+A document you upload belongs to your browser session. It is written to a
+folder named after that session on the server, indexed, and used to answer
+your questions. No other visitor can list it, read it or delete it, and it
+is not added to the corpus everyone else sees.
+
+It is not stored for you either. The folder lives in the server's temporary
+space and is gone when the container restarts, which happens on its own
+schedule and without warning. Treat anything you upload here as something
+you are lending, not keeping.
+
+Five documents at a time, 20 MB each. One machine is serving everybody.
+
+**Do not upload anything confidential to a public demo** - here or
+anywhere else. The server is not ours, the operator can read its disk, and
+a bug on our side would be your document's problem. To ask questions about
+documents that matter, run the application yourself: the section below
+describes what that changes, which is everything.
 
 ### Your questions
 
@@ -40,8 +52,6 @@ A question you type is sent to this server, because that is where the
 search runs. It is used to retrieve passages and compose the answer, and
 it is not written to a database. It can appear in the host's ordinary
 server logs, which belong to the hosting platform and not to this project.
-**Do not type anything confidential into a public demo** - here or
-anywhere else.
 
 The conversation itself lives in your browser session. Closing the tab
 ends it.
@@ -53,7 +63,7 @@ ends it.
 - **The models**, downloaded once from Hugging Face when the server starts.
 - **Nothing to any language model.** No API key is configured, so answers
   are sentences quoted from the indexed documents rather than written by a
-  remote model.
+  remote model. Your document text is not sent anywhere.
 
 The hosting platform may collect its own traffic data. That is outside
 this project and governed by the platform's terms.

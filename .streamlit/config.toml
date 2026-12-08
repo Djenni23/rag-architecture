@@ -4,6 +4,9 @@
 #   streamlit run app.py --server.address=localhost
 [server]
 headless = true
+# Default is 200 MB. A shared container embeds whatever it is handed, in
+# memory, while serving everyone else; nothing this app is for needs more.
+maxUploadSize = 20
 
 [browser]
 gatherUsageStats = false

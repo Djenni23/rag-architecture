@@ -1,8 +1,10 @@
 # RAG Architecture - Ask Your Documents
 
 **Try it: [ask-your-documents.streamlit.app](https://ask-your-documents.streamlit.app)**
-- the deployed copy, read-only over the course deck. It sleeps after a few
-quiet days, so the first visit may take a minute to wake it.
+- the deployed copy. Add your own documents or question the course deck it
+ships with; uploads there are private to your session and discarded when
+the server restarts. It sleeps after a few quiet days, so the first visit
+may take a minute to wake it.
 
 A Retrieval-Augmented Generation system built for the **Advanced AI** course,
 implementing the three architectures described in the course deck
@@ -390,14 +392,19 @@ platforms built around request-and-die functions cannot host it, whatever
 their size limits. Hugging Face Spaces could, until its free tier dropped
 compute in favour of static pages.
 
-**A hosted instance is read-only.** One container serves every visitor and
-they share its filesystem, so a document uploaded there would be readable -
-and deletable - by whoever opens the page next. Uploading is switched off
-and the corpus is the committed slide deck. `deployment.py` works this out
-from the environment rather than from a setting someone has to remember:
-Hugging Face names the Space it serves, and Streamlit Community Cloud
-checks the repository out under `/mount/src`. Neither is a contract, so the
-switch remains:
+**A hosted instance keeps visitors apart.** One container serves everyone
+and they share its filesystem, so uploading into the shared corpus would
+publish each document to whoever opened the page next, and let them delete
+it. Instead every session gets a folder of its own under the system
+temporary directory, passed to `index(extra_dirs=...)` and included in the
+cache key: a visitor's documents are in their index and in nobody else's,
+and nothing outlives the container. Five documents of 20 MB per session,
+because one machine is embedding all of them.
+
+`deployment.py` works out that it is hosted from the environment rather
+than from a setting someone has to remember: Hugging Face names the Space
+it serves, and Streamlit Community Cloud checks the repository out under
+`/mount/src`. Neither is a contract, so the switch remains:
 
 ```toml
 # Advanced settings -> Secrets

@@ -49,10 +49,10 @@ def _looks_like_a_host(root: str) -> bool:
 
 
 # One container serves every visitor of a hosted instance, and they share
-# its filesystem. Uploading there would publish your document to whoever
-# opens the page next, and let them delete it. On a public deployment the
-# corpus is therefore fixed and read-only; private documents are what
-# running it yourself is for.
+# its filesystem. Uploading into the shared corpus there would publish your
+# document to whoever opens the page next, and let them delete it - so on a
+# hosted instance each session uploads into a folder of its own instead.
+# See uploads_dir() in app_pages/assistant.py.
 #
 # The explicit switch is for hosts that announce themselves less clearly.
 PUBLIC_DEMO = setting("RAG_PUBLIC_DEMO") == "1" or _hosted()

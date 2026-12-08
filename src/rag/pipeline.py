@@ -73,11 +73,16 @@ class RAGPipeline:
         corpus_dir: Path | None = None,
         persist: bool = True,
         exclude_collections: Iterable[str] = (),
+        extra_dirs: Iterable[Path] = (),
     ) -> "RAGPipeline":
         """Run steps 1-3: load, chunk, embed and store the corpus.
 
         ``exclude_collections`` skips top-level folders of the corpus; the
         evaluation passes ``("custom",)`` to stay reproducible.
+
+        ``extra_dirs`` are indexed alongside it. The app gives each visitor
+        of a shared deployment their own, so that one person's upload is
+        part of their index and of nobody else's.
         """
         corpus_dir = Path(corpus_dir or self.config.corpus_dir)
         started = time.perf_counter()
@@ -87,6 +92,10 @@ class RAGPipeline:
             corpus_dir, failures=self.load_failures,
             exclude_collections=exclude_collections,
         )
+        for extra in extra_dirs:
+            extra = Path(extra)
+            if extra.exists():
+                documents.extend(load_corpus(extra, failures=self.load_failures))
         if not documents:
             raise RuntimeError(
                 f"No readable documents found in {corpus_dir}. "

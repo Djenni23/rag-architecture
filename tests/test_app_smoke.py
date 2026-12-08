@@ -108,11 +108,11 @@ def test_the_privacy_and_terms_pages_render() -> None:
         assert any(heading in t.value for t in app.title), f"{path} has no heading"
 
 
-def test_the_public_demo_does_not_offer_uploading() -> None:
-    """A hosted instance shares one filesystem between every visitor.
+def test_the_public_demo_still_offers_uploading() -> None:
+    """A shared deployment takes documents too, one session at a time.
 
-    Leaving the uploader on there would publish one visitor's document to
-    the next, so the deployment switch has to actually remove it.
+    What keeps that safe is isolation, not refusal: see
+    test_one_visitors_documents_do_not_reach_anothers_index in test_rag.py.
     """
     import importlib
 
@@ -128,30 +128,27 @@ def test_the_public_demo_does_not_offer_uploading() -> None:
         app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=600)
         app.run()
         assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
-        assert not app.file_uploader, "the public demo still offers uploading"
+        assert app.file_uploader, "the public demo cannot be given a document"
         assert app.chat_input, "the public demo cannot be asked anything"
     finally:
         del os.environ["RAG_PUBLIC_DEMO"]
         importlib.reload(deployment)
 
 
-def test_a_streamlit_cloud_checkout_is_read_only_without_being_told() -> None:
+def test_a_streamlit_cloud_checkout_is_recognised_as_shared() -> None:
     """The host checks the repository out under a path no laptop uses."""
-    import importlib
-
     import deployment
 
     assert not deployment._hosted(), "this checkout looks like a host"
     assert deployment._looks_like_a_host("/mount/src/rag-architecture")
     assert not deployment._looks_like_a_host("D:\advanced-ai-hw")
-    importlib.reload(deployment)
 
 
-def test_a_hosted_space_is_read_only_without_being_told() -> None:
+def test_a_hosted_space_is_recognised_without_being_told() -> None:
     """Forgetting a variable must not be what decides this.
 
     If the switch were the only way in, a deployment that missed it would
-    quietly let strangers write to - and delete from - a shared disk.
+    hand every visitor the same folder to write to and delete from.
     """
     import importlib
 
@@ -164,8 +161,7 @@ def test_a_hosted_space_is_read_only_without_being_told() -> None:
     finally:
         del os.environ["SPACE_ID"]
         importlib.reload(deployment)
-        assert not deployment.PUBLIC_DEMO, "read-only mode leaked into local use"
-
+        assert not deployment.PUBLIC_DEMO, "shared mode leaked into local use"
 
 if __name__ == "__main__":
     failures = 0

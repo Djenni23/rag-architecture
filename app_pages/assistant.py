@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -37,6 +38,10 @@ from rag.topics import suggest_topics  # noqa: E402
 from deployment import PUBLIC_DEMO  # noqa: E402
 
 CUSTOM_DIR = PROJECT_ROOT / "data" / "raw" / "custom"
+# A visitor of the shared deployment may hold this many documents at once.
+# Each one costs an index entry and the memory to embed it, on a container
+# that is also serving everyone else.
+PUBLIC_UPLOAD_LIMIT = 5
 CORPUS_DIR = PROJECT_ROOT / "data" / "raw"
 UPLOAD_TYPES = sorted(suffix.lstrip(".") for suffix in SUPPORTED_SUFFIXES)
 
@@ -56,10 +61,29 @@ COLLECTION_LABELS = {
 # max_entries bounds the cache: each distinct configuration holds a full set
 # of embeddings in memory, and every corpus change creates a new entry.
 @st.cache_resource(show_spinner=False, max_entries=3)
+def uploads_dir() -> Path:
+    """Where this visitor's documents are kept.
+
+    On a laptop, data/raw/custom/, which persists between runs and is the
+    point. On a shared deployment one container serves everybody, so each
+    visitor gets a folder of their own under the system temporary
+    directory: an upload belongs to its session's index and to no other,
+    nobody else can list or delete it, and nothing outlives the container.
+    """
+    if not PUBLIC_DEMO:
+        return CUSTOM_DIR
+    token = st.session_state.setdefault("visitor", uuid.uuid4().hex)
+    # The custom/ level is what makes load_corpus label these documents as
+    # the user's own, the same as locally.
+    path = Path(tempfile.gettempdir()) / "ask-your-documents" / token / "custom"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def load_pipeline(
     architecture: str, retrieval_mode: str, rerank: bool, top_k: int, candidate_k: int,
     chunk_size: int, overlap: int, strategy: str, generation: str, embedding: str,
-    corpus: str, exclude: str,
+    corpus: str, exclude: str, extra: str,
 ) -> RAGPipeline:
     """Build and index a pipeline. Cached per configuration and corpus state.
 
@@ -67,7 +91,9 @@ def load_pipeline(
     it is here so that changing the documents produces a different cache key.
     ``exclude`` is a comma-separated list of corpus folders to leave out - a
     string rather than a tuple because cache keys have to be hashable and
-    stable.
+    stable. ``extra`` is this visitor's own folder, indexed alongside the
+    corpus; being part of the key is what keeps one visitor's index from
+    being served to another.
     """
     config = {"naive": RAGConfig.naive, "advanced": RAGConfig.advanced}.get(architecture, RAGConfig)()
     config.retrieval.mode = retrieval_mode
@@ -82,6 +108,7 @@ def load_pipeline(
     return RAGPipeline(config, label=architecture).index(
         persist=False,
         exclude_collections=tuple(name for name in exclude.split(",") if name),
+        extra_dirs=tuple(Path(p) for p in extra.split("|") if p),
     )
 
 
@@ -93,19 +120,7 @@ def documents_panel() -> str:
     """
     st.sidebar.header("Documents", icon=":material/folder_open:")
 
-    if PUBLIC_DEMO:
-        st.sidebar.caption(
-            "This is the shared public demo, so the corpus is fixed: it is "
-            "the course slide deck. Everyone visiting this page uses the "
-            "same machine, and a document uploaded here would be readable "
-            "and deletable by the next visitor."
-        )
-        st.sidebar.caption(
-            "To ask questions about your own documents, clone the "
-            "repository and run it on your computer - nothing then leaves "
-            "it. The Privacy page explains both cases."
-        )
-        return ""
+    target = uploads_dir()
 
     # The drop zone is a tall block. Behind a popover it costs one line
     # until it is actually needed.
@@ -127,24 +142,43 @@ def documents_panel() -> str:
         )
     if uploads:
         added: list[str] = []
+        held = len(corpus.list_documents(target))
         for upload in uploads:
+            if PUBLIC_DEMO and held >= PUBLIC_UPLOAD_LIMIT:
+                st.sidebar.warning(
+                    f"{PUBLIC_UPLOAD_LIMIT} documents at a time on the shared "
+                    "demo. Remove one, or run the app yourself for no limit."
+                )
+                break
             destination, written = corpus.save_upload(
-                upload.name, upload.getvalue(), CUSTOM_DIR
+                upload.name, upload.getvalue(), target
             )
             if destination is None:
                 st.sidebar.warning(f"Skipped {upload.name}: unsupported or unsafe name.")
             elif written:
                 added.append(destination.name)
+                held += 1
         if added:
             st.sidebar.success(f"Added {', '.join(added)}. Re-indexing...")
 
-    documents = corpus.list_documents(CUSTOM_DIR)
-    if not documents:
+    documents = corpus.list_documents(target)
+    if PUBLIC_DEMO:
         st.sidebar.caption(
-            "Nothing of yours yet. The sample corpus that ships with the "
-            "repository - a slide deck and six research papers - is indexed "
-            "meanwhile, so there is something to ask about."
+            "Your documents are yours alone: they belong to this browser "
+            "session, no other visitor can see or remove them, and they are "
+            "gone when the app restarts. Run it yourself to keep them."
+            if documents else
+            "Add your own documents, on any subject - they stay private to "
+            "this session. The course slide deck is indexed meanwhile, so "
+            "there is something to ask about."
         )
+    if not documents:
+        if not PUBLIC_DEMO:
+            st.sidebar.caption(
+                "Nothing of yours yet. The documents that ship with the "
+                "repository are indexed meanwhile, so there is something to "
+                "ask about."
+            )
         return ""
 
     for path in documents:
@@ -161,9 +195,13 @@ def documents_panel() -> str:
         with remove.popover("", icon=":material/close:", type="tertiary",
                             help=f"Remove {path.name}"):
             st.write(f"Remove **{path.name}** from the corpus?")
-            st.caption("This deletes the copy stored in data/raw/custom/.")
+            st.caption(
+                "This deletes it from this session."
+                if PUBLIC_DEMO else
+                "This deletes the copy stored in data/raw/custom/."
+            )
             if st.button("Delete", key=f"delete_{path.name}", type="primary"):
-                if corpus.delete_document(path, CUSTOM_DIR):
+                if corpus.delete_document(path, target):
                     st.rerun()
                 else:
                     st.error(f"Could not delete {path.name}.")
@@ -393,8 +431,15 @@ st.caption(
 # Rendered first so it sits at the top of the sidebar: which documents
 # may answer matters more than how the pipeline is wired.
 settings = {"exclude": documents_panel()}
+# This visitor's own folder, indexed alongside the corpus. Part of the cache
+# key through both entries: the path separates one visitor from another, the
+# fingerprint catches a document they just added or removed.
+_own = uploads_dir()
+settings["extra"] = str(_own) if PUBLIC_DEMO else ""
 settings |= sidebar()
-settings["corpus"] = corpus.fingerprint(CORPUS_DIR)
+settings["corpus"] = corpus.fingerprint(CORPUS_DIR) + (
+    corpus.fingerprint(_own) if PUBLIC_DEMO else ""
+)
 
 # Rendered before the slow indexing below, so the input is on screen
 # immediately instead of appearing only once the corpus is ready.

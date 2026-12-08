@@ -12,7 +12,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import Protocol, runtime_checkable
+from functools import lru_cache
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -39,6 +40,20 @@ def _l2_normalize(matrix: np.ndarray) -> np.ndarray:
     return matrix / np.maximum(norms, 1e-12)
 
 
+@lru_cache(maxsize=2)
+def _shared_transformer(model_name: str) -> Any:
+    """One copy of each model per process.
+
+    The weights are read-only and identical for every caller, but they are
+    also the largest thing in memory. Building an embedder per pipeline -
+    and the app builds one per architecture, and now one per visitor who
+    uploads - would hold a separate copy of each.
+    """
+    from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer(model_name)
+
+
 class SentenceTransformerEmbedder:
     """Transformer embeddings - MiniLM-L6-v2 is the model named on slide 14.
 
@@ -47,10 +62,8 @@ class SentenceTransformerEmbedder:
     """
 
     def __init__(self, config: EmbeddingConfig) -> None:
-        from sentence_transformers import SentenceTransformer
-
         self.config = config
-        self.model = SentenceTransformer(config.model_name)
+        self.model = _shared_transformer(config.model_name)
         self.name = f"sentence-transformers:{config.model_name}"
         # Renamed in sentence-transformers 6.x; support both.
         dimension_of = getattr(self.model, "get_embedding_dimension", None) or self.model.get_sentence_embedding_dimension
