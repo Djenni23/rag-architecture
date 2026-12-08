@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Secrets
+.env
+
+# Generated index (rebuilt by `python scripts/ingest.py`)
+data/index/
+
+# Public papers: fetched by `python scripts/download_corpus.py`, not redistributed here
+data/raw/public/*.pdf
+
+# Evaluation output
+eval/results/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.ipynb_checkpoints/

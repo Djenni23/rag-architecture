@@ -1,0 +1,207 @@
+"""Unit tests for the RAG components.
+
+Runs with pytest, or directly:  python tests/test_rag.py
+The heavy models are never loaded here: the hashing embedder and the lexical
+reranker keep the suite fast and offline.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+sys.path.insert(0, str(PROJECT_ROOT / "eval"))
+
+import numpy as np  # noqa: E402
+
+from rag.chunking import Chunk, chunk_corpus, chunk_document  # noqa: E402
+from rag.config import ChunkingConfig, EmbeddingConfig, RAGConfig  # noqa: E402
+from rag.embeddings import HashingEmbedder  # noqa: E402
+from rag.loaders import Document  # noqa: E402
+from rag.query import treat_query  # noqa: E402
+from rag.retriever import BM25Retriever  # noqa: E402
+from rag.vectorstore import NumpyVectorStore, ScoredChunk  # noqa: E402
+
+import evaluate as ev  # noqa: E402
+
+
+# ------------------------------------------------------------------- chunking
+def test_chunking_respects_size_and_keeps_pages():
+    document = Document(
+        text="[page 1]\n" + "Alpha sentence about retrieval. " * 40 + "\n\n[page 2]\nBeta chunk on reranking.",
+        source="course/deck.pdf",
+        metadata={"filename": "deck.pdf"},
+    )
+    config = ChunkingConfig(chunk_size=300, chunk_overlap=50, min_chunk_size=20)
+    chunks = chunk_document(document, config)
+
+    assert chunks, "chunking produced nothing"
+    assert all(len(c.text) <= config.chunk_size + config.chunk_overlap for c in chunks)
+    pages = {c.metadata["page"] for c in chunks}
+    assert pages == {1, 2}, f"expected pages 1 and 2, got {pages}"
+    # A chunk must never straddle a page boundary, or citations would lie.
+    assert all("Beta" not in c.text or c.metadata["page"] == 2 for c in chunks)
+
+
+def test_deduplication_drops_repeated_slides():
+    repeated = "Identical slide content about the reranker component."
+    documents = [
+        Document(text=f"[page {page}]\n{repeated}", source="d.pdf", metadata={"filename": "d.pdf"})
+        for page in (1, 2, 3)
+    ]
+    config = ChunkingConfig(min_chunk_size=10)
+    assert len(chunk_corpus(documents, config, deduplicate=True)) == 1
+    assert len(chunk_corpus(documents, config, deduplicate=False)) == 3
+
+
+def test_chunk_ids_are_unique_after_deduplication():
+    documents = [
+        Document(text=f"[page 1]\nUnique content number {i} about embeddings and vectors.",
+                 source=f"doc{i}.pdf", metadata={"filename": f"doc{i}.pdf"})
+        for i in range(5)
+    ]
+    chunks = chunk_corpus(documents, ChunkingConfig(min_chunk_size=10))
+    ids = [c.chunk_id for c in chunks]
+    assert len(ids) == len(set(ids)) == 5
+
+
+# ----------------------------------------------------------------- embeddings
+def test_hashing_embedder_is_normalised_and_deterministic():
+    embedder = HashingEmbedder(EmbeddingConfig())
+    vectors = embedder.embed_documents(["first text about RAG", "second text about LoRA"])
+    assert vectors.shape == (2, embedder.dimension)
+    assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
+    assert np.allclose(embedder.embed_query("stable"), embedder.embed_query("stable"))
+
+
+def test_similar_text_scores_higher_than_unrelated():
+    embedder = HashingEmbedder(EmbeddingConfig())
+    query = embedder.embed_query("reranker puts the most relevant item on top")
+    related, unrelated = embedder.embed_documents(
+        ["the reranker moves the most relevant item to the top",
+         "low rank adaptation freezes the original weights"]
+    )
+    assert float(related @ query) > float(unrelated @ query)
+
+
+# ---------------------------------------------------------------- vector store
+def test_vector_store_returns_results_in_score_order():
+    store = NumpyVectorStore()
+    chunks = [Chunk(text=f"chunk {i}", source="s", chunk_id=i) for i in range(4)]
+    vectors = np.eye(4, dtype=np.float32)
+    store.add(chunks, vectors)
+
+    results = store.search(np.array([0, 0, 1, 0], dtype=np.float32), top_k=3)
+    assert len(store) == 4
+    assert results[0].chunk.chunk_id == 2
+    assert [r.score for r in results] == sorted((r.score for r in results), reverse=True)
+
+
+def test_vector_store_roundtrip(tmp_path_factory=None):
+    import tempfile
+
+    store = NumpyVectorStore()
+    store.add([Chunk(text="persisted", source="s", chunk_id=0)], np.ones((1, 3), dtype=np.float32))
+    with tempfile.TemporaryDirectory() as directory:
+        store.save(Path(directory))
+        reloaded = NumpyVectorStore.load(Path(directory))
+    assert len(reloaded) == 1 and reloaded.chunks[0].text == "persisted"
+
+
+# -------------------------------------------------------------------- queries
+def test_query_treatment_removes_fillers_and_expands_acronyms():
+    treated = treat_query("What is a reranker and why is it needed?")
+    assert "reranker" in treated
+    assert not {"what", "is", "a", "why", "it", "needed"} & set(treated)
+    assert "retrieval" in treat_query("What does RAG mean?")  # acronym expanded
+    assert treat_query("what is it")  # all-stopword query still searches
+
+
+def test_bm25_ranks_the_chunk_containing_the_term_first():
+    chunks = [
+        Chunk(text="We need a reranker to get the most relevant item to the top.", source="s", chunk_id=0),
+        Chunk(text="Labelling requires time and money, so planning is needed.", source="s", chunk_id=1),
+        Chunk(text="Low rank adaptation uses two smaller matrices B and A.", source="s", chunk_id=2),
+    ]
+    results = BM25Retriever(chunks).retrieve("What is a reranker and why is it needed?", top_k=3)
+    assert results and results[0].chunk.chunk_id == 0
+
+
+# -------------------------------------------------------------------- metrics
+def test_metrics_on_known_rankings():
+    relevant = {17, 18, 19}
+    perfect = [17, 18, 19, 40, 41]
+    assert ev.recall_at_k(perfect, relevant, 5) == 1.0
+    assert ev.reciprocal_rank(perfect, relevant) == 1.0
+    assert ev.average_precision(perfect, relevant) == 1.0
+    assert ev.hit_at_k(perfect, relevant, 5) == 1.0
+
+    # First relevant result in position 3 -> RR = 1/3.
+    delayed = [1, 2, 18, 3, 4]
+    assert abs(ev.reciprocal_rank(delayed, relevant) - 1 / 3) < 1e-9
+    assert ev.hit_at_k(delayed, relevant, 2) == 0.0
+    assert ev.hit_at_k(delayed, relevant, 3) == 1.0
+
+    missed = [1, 2, 3]
+    assert ev.recall_at_k(missed, relevant, 3) == 0.0
+    assert ev.reciprocal_rank(missed, relevant) == 0.0
+    assert ev.average_precision(missed, relevant) == 0.0
+
+
+def test_map_penalises_irrelevant_results_above_relevant_ones():
+    relevant = {5, 6}
+    clean = ev.average_precision([5, 6, 99], relevant)
+    noisy = ev.average_precision([99, 5, 6], relevant)
+    assert clean > noisy, "mAP must punish irrelevant results ranked first (slide 51)"
+
+
+def test_pages_of_deduplicates_and_preserves_rank_order():
+    chunks = [
+        ScoredChunk(Chunk(text="a", source="s", chunk_id=0, metadata={"page": 19}), 0.9),
+        ScoredChunk(Chunk(text="b", source="s", chunk_id=1, metadata={"page": 19}), 0.8),
+        ScoredChunk(Chunk(text="c", source="s", chunk_id=2, metadata={"page": 17}), 0.7),
+    ]
+    assert ev.pages_of(chunks) == [19, 17]
+
+
+# ------------------------------------------------------------------- end-to-end
+def test_full_pipeline_on_the_course_corpus():
+    from rag.pipeline import RAGPipeline
+
+    config = RAGConfig.advanced()
+    config.embedding.backend = "hashing"
+    config.rerank.backend = "lexical"
+    config.generation.backend = "extractive"
+
+    pipeline = RAGPipeline(config, label="test").index(persist=False)
+    assert len(pipeline.chunks) > 10
+
+    answer = pipeline.answer("Which metrics are used to evaluate retrieval?")
+    assert answer.sources and answer.answer
+    assert 51 in [s.chunk.metadata.get("page") for s in answer.sources]
+    assert set(answer.timings) >= {"retrieval", "rerank", "generation"}
+
+
+def test_naive_and_advanced_differ_in_components():
+    naive, advanced = RAGConfig.naive(), RAGConfig.advanced()
+    assert (naive.retrieval.mode, naive.rerank.enabled) == ("dense", False)
+    assert (advanced.retrieval.mode, advanced.rerank.enabled) == ("hybrid", True)
+
+
+if __name__ == "__main__":
+    failures = 0
+    tests = [(name, obj) for name, obj in sorted(globals().items())
+             if name.startswith("test_") and callable(obj)]
+    for name, test in tests:
+        try:
+            test()
+            print(f"PASS  {name}")
+        except AssertionError as exc:
+            failures += 1
+            print(f"FAIL  {name}: {exc}")
+        except Exception as exc:
+            failures += 1
+            print(f"ERROR {name}: {type(exc).__name__}: {exc}")
+    print(f"\n{len(tests) - failures}/{len(tests)} passed")
+    sys.exit(1 if failures else 0)

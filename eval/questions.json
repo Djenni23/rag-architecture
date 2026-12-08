@@ -1,0 +1,31 @@
+{
+  "corpus": "data/raw/course/Masterclass-Retrieval-augmented-generation.pdf",
+  "notes": "Gold set for retrieval evaluation (course slide 51). 'relevant_pages' lists the slides that actually answer the question; a retrieved chunk counts as relevant when its page is in that list. Built by reading the deck, not by running the system, so it does not reward the retriever's own biases.",
+  "questions": [
+    {"id": "q01", "question": "What is a reranker and why is it needed?", "relevant_pages": [17, 18, 19], "topic": "advanced-rag"},
+    {"id": "q02", "question": "Which metrics are used to evaluate retrieval?", "relevant_pages": [51], "topic": "evaluation"},
+    {"id": "q03", "question": "What are the problems with Naive RAG?", "relevant_pages": [16], "topic": "naive-rag"},
+    {"id": "q04", "question": "What are the properties of a Modular RAG system?", "relevant_pages": [20], "topic": "modular-rag"},
+    {"id": "q05", "question": "Which embedding model is used in the naive RAG system?", "relevant_pages": [14], "topic": "components"},
+    {"id": "q06", "question": "Which vector databases are mentioned?", "relevant_pages": [14], "topic": "components"},
+    {"id": "q07", "question": "What is LoRA low-rank adaptation?", "relevant_pages": [33, 34, 35, 36, 37, 38, 39, 40, 41], "topic": "custom-llms"},
+    {"id": "q08", "question": "Why do large language models hallucinate?", "relevant_pages": [22], "topic": "custom-llms"},
+    {"id": "q09", "question": "What is further pre-training and domain adaptation?", "relevant_pages": [30], "topic": "custom-llms"},
+    {"id": "q10", "question": "What is the difference between intra-task, intra-subject and cross-subject datasets?", "relevant_pages": [31], "topic": "custom-llms"},
+    {"id": "q11", "question": "How is GPT trained?", "relevant_pages": [27, 28, 29], "topic": "custom-llms"},
+    {"id": "q12", "question": "Which word-level metrics evaluate generated text?", "relevant_pages": [48], "topic": "evaluation"},
+    {"id": "q13", "question": "What is the difference between explicit and implicit human feedback?", "relevant_pages": [50], "topic": "evaluation"},
+    {"id": "q14", "question": "What are the advantages and disadvantages of RAG compared to finetuning?", "relevant_pages": [53], "topic": "rag-vs-custom"},
+    {"id": "q15", "question": "What is PathoCERT?", "relevant_pages": [54], "topic": "demo"},
+    {"id": "q16", "question": "Which transformer component is used for understanding and which for generating text?", "relevant_pages": [26], "topic": "custom-llms"},
+    {"id": "q17", "question": "How can another LLM be used to evaluate answers?", "relevant_pages": [49], "topic": "evaluation"},
+    {"id": "q18", "question": "How should a labelled validation dataset be planned?", "relevant_pages": [46], "topic": "evaluation"},
+    {"id": "q19", "question": "What are the pre-retrieval and post-retrieval optimizations in advanced RAG?", "relevant_pages": [17], "topic": "advanced-rag"},
+    {"id": "q20", "question": "What is catastrophic forgetting in finetuning?", "relevant_pages": [25], "topic": "custom-llms"},
+    {"id": "q21", "question": "How many GPUs are needed to finetune Llama 13B?", "relevant_pages": [42], "topic": "custom-llms"},
+    {"id": "q22", "question": "What are the steps that convert a user query into retrieved chunks?", "relevant_pages": [6, 7, 8, 9, 10, 11], "topic": "retrieval"},
+    {"id": "q23", "question": "Why is human checking of the context time consuming?", "relevant_pages": [47], "topic": "evaluation"},
+    {"id": "q24", "question": "What was the state of the art for information retrieval before transformers?", "relevant_pages": [4], "topic": "retrieval"},
+    {"id": "q25", "question": "What is the purpose of combining retrieval with text generation?", "relevant_pages": [5], "topic": "generation"}
+  ]
+}

@@ -1,0 +1,18 @@
+# --- Core (required) -------------------------------------------------------
+numpy>=1.26
+pypdf>=5.0            # PDF parsing (slide 15: PDF, TXT, PPTX)
+streamlit>=1.40       # web UI for the demo
+certifi>=2024.0       # CA bundle for the corpus downloader (Windows has none)
+
+# --- Embeddings & re-ranking ----------------------------------------------
+# MiniLM-L6-v2 (slide 14) and the ms-marco cross-encoder (slides 17-19).
+# Heavy (pulls PyTorch). Without it the app falls back to the hashing
+# embedder and the lexical reranker, and still runs end to end.
+sentence-transformers>=3.0
+
+# --- Optional document formats -------------------------------------------
+python-docx>=1.1      # .docx
+python-pptx>=1.0      # .pptx
+
+# --- Optional vector database --------------------------------------------
+# chromadb>=0.5       # the vector DB named on slide 14 (NumPy store is default)
