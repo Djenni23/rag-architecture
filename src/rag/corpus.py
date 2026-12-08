@@ -10,7 +10,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from .loaders import SUPPORTED_SUFFIXES
+from .loaders import EXCLUDED_NAMES, SUPPORTED_SUFFIXES
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ def fingerprint(corpus_dir: Path) -> str:
     if not corpus_dir.exists():
         return digest.hexdigest()
     for path in sorted(corpus_dir.rglob("*")):
-        if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES:
+        if path.is_file() and is_supported(path.name):
             stat = path.stat()
             relative = path.relative_to(corpus_dir).as_posix()
             digest.update(f"{relative}:{stat.st_size}:{stat.st_mtime_ns}".encode())
@@ -35,7 +35,14 @@ def fingerprint(corpus_dir: Path) -> str:
 
 
 def is_supported(filename: str) -> bool:
-    return Path(filename).suffix.lower() in SUPPORTED_SUFFIXES
+    """Whether a file belongs to the corpus.
+
+    Mirrors the loader exactly, folder READMEs included: a file the loader
+    skips must not be listed as a document the user can delete, and a file
+    the user can see must be one that actually reaches the index.
+    """
+    name = Path(filename).name
+    return name.lower() not in EXCLUDED_NAMES and Path(name).suffix.lower() in SUPPORTED_SUFFIXES
 
 
 def safe_destination(filename: str, target_dir: Path) -> Path | None:
@@ -81,19 +88,25 @@ def list_documents(directory: Path) -> list[Path]:
         return []
     return sorted(
         path for path in directory.glob("*")
-        if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
+        if path.is_file() and is_supported(path.name)
     )
 
 
 def delete_document(path: Path, allowed_root: Path) -> bool:
     """Delete a document, but only from inside ``allowed_root``.
 
-    The containment check keeps a crafted path from reaching the course deck,
-    the downloaded papers, or anything else outside the user's own folder.
+    Two checks, because each catches a different mistake. Containment keeps a
+    crafted path from reaching the course deck, the downloaded papers, or
+    anything else outside the user's own folder. The corpus check keeps the
+    folder's own README - which the loader skips, so it is not a document -
+    from being offered for deletion and removed.
     """
     path, allowed_root = Path(path).resolve(), Path(allowed_root).resolve()
     if allowed_root not in path.parents:
         logger.warning("Refused to delete %s: outside %s", path, allowed_root)
+        return False
+    if not is_supported(path.name):
+        logger.warning("Refused to delete %s: not a corpus document", path)
         return False
     if not path.is_file():
         return False

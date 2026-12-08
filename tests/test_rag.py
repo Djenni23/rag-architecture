@@ -194,6 +194,31 @@ def test_fingerprint_tracks_additions_and_removals():
         assert corpus.fingerprint(root) == with_one
 
 
+def test_folder_readme_is_not_treated_as_a_user_document():
+    """The folder's own README documents the corpus; it is not part of it.
+
+    The loader already skips it, so listing it would offer a delete button
+    for a file that never reaches the index - and it was deleted that way.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        readme = root / "README.md"
+        readme.write_text("How to use this folder", encoding="utf-8")
+        before = corpus.fingerprint(root)
+
+        assert corpus.list_documents(root) == [], "the folder README was listed"
+        assert not corpus.is_supported("README.md")
+        assert corpus.safe_destination("README.md", root) is None, "README is not uploadable"
+        assert not corpus.delete_document(readme, root), "the folder README must not be deletable"
+        assert readme.exists()
+
+        (root / "notes.md").write_text("real document", encoding="utf-8")
+        assert [p.name for p in corpus.list_documents(root)] == ["notes.md"]
+        assert corpus.fingerprint(root) != before, "a real document must change the key"
+
+
 def test_delete_refuses_paths_outside_the_user_folder():
     import tempfile
 
