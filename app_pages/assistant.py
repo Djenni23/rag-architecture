@@ -287,14 +287,20 @@ def corpus_summary(pipeline: RAGPipeline) -> None:
         for name, count in sorted(per_collection.items())
     )
     with st.expander(
-        f"{len(per_file)} documents, {components['chunks_indexed']} chunks "
+        f"{count_of(len(per_file), 'document')}, "
+        f"{count_of(components['chunks_indexed'], 'chunk')} "
         f"· retriever: {components['retriever']} · reranker: {components['reranker']}"
     ):
         st.markdown(f"**Chunks per collection** — {summary}")
         for filename, count in per_file.most_common():
-            st.write(f"- `{filename}` ({count} chunks)")
+            st.write(f"- `{filename}` ({count_of(count, 'chunk')})")
         st.markdown("**Active modules**")
         st.json(components)
+
+
+def count_of(number: int, noun: str) -> str:
+    """"1 document", not "1 documents"."""
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def render_reply(message: dict[str, Any]) -> None:
