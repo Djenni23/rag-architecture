@@ -179,16 +179,22 @@ def unreadable_documents(pipeline: RAGPipeline) -> None:
     Silence here is the worst outcome: the document sits in the sidebar, the
     user assumes their question is being answered from it, and it was never
     in the index at all.
+
+    Read defensively: ``st.cache_resource`` hands back the pipeline object
+    built on the first run, and editing this file does not rebuild it. A
+    pipeline cached before this attribute existed would otherwise crash the
+    page on every rerun until the server is restarted.
     """
-    if not pipeline.load_failures:
+    failures = getattr(pipeline, "load_failures", [])
+    if not failures:
         return
     with st.container(border=True):
         st.warning(
-            f"{len(pipeline.load_failures)} document(s) could not be read, so "
+            f"{len(failures)} document(s) could not be read, so "
             "nothing in them can be used in an answer:",
             icon=":material/report:",
         )
-        for failure in pipeline.load_failures:
+        for failure in failures:
             st.markdown(f"**{failure.filename}** - {failure.reason}")
             if failure.hint:
                 st.caption(failure.hint)
