@@ -27,6 +27,8 @@ from rag.loaders import SUPPORTED_SUFFIXES  # noqa: E402
 from rag.pipeline import RAGPipeline  # noqa: E402
 from rag.topics import suggest_topics  # noqa: E402
 
+from deployment import PUBLIC_DEMO  # noqa: E402
+
 CUSTOM_DIR = PROJECT_ROOT / "data" / "raw" / "custom"
 CORPUS_DIR = PROJECT_ROOT / "data" / "raw"
 UPLOAD_TYPES = sorted(suffix.lstrip(".") for suffix in SUPPORTED_SUFFIXES)
@@ -83,6 +85,20 @@ def documents_panel() -> str:
     returns the corpus folders to exclude from indexing.
     """
     st.sidebar.header("Documents", icon=":material/folder_open:")
+
+    if PUBLIC_DEMO:
+        st.sidebar.caption(
+            "This is the shared public demo, so the corpus is fixed: it is "
+            "the course slide deck. Everyone visiting this page uses the "
+            "same machine, and a document uploaded here would be readable "
+            "and deletable by the next visitor."
+        )
+        st.sidebar.caption(
+            "To ask questions about your own documents, clone the "
+            "repository and run it on your computer - nothing then leaves "
+            "it. The Privacy page explains both cases."
+        )
+        return ""
 
     # The drop zone is a tall block. Behind a popover it costs one line
     # until it is actually needed.

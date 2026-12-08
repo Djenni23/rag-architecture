@@ -1,7 +1,8 @@
-# Keep the demo on this machine: Streamlit otherwise binds to every
-# interface and prints a public URL.
+# No [server] address here on purpose. Pinning it to localhost is right on
+# a laptop and fatal on a host, which has to bind every interface to be
+# reachable at all. Run locally with:
+#   streamlit run app.py --server.address=localhost
 [server]
-address = "localhost"
 headless = true
 
 [browser]

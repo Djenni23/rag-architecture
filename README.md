@@ -38,8 +38,12 @@ pip install -r requirements.txt
 python scripts/download_corpus.py
 
 # 3. Run the app
-streamlit run app.py
+streamlit run app.py --server.address=localhost
 ```
+
+`--server.address=localhost` keeps the app off the local network. It is not
+in `config.toml` on purpose: a hosted instance has to bind every interface
+to be reachable at all.
 
 No API key is required. Embeddings run locally; if no LLM backend is found the
 system answers extractively from the retrieved passages. See
@@ -367,6 +371,33 @@ advanced-ai-hw/
 │   └── test_app_smoke.py   renders the app and asks a question
 └── data/raw/               course / public / custom corpora
 ```
+
+---
+
+## Running it publicly
+
+The repository deploys to Streamlit Community Cloud as is: entry point
+`app.py`, Python dependencies in `requirements.txt`. One setting matters.
+
+```toml
+# Advanced settings -> Secrets
+RAG_PUBLIC_DEMO = "1"
+```
+
+This puts the app in read-only mode: the corpus is the committed slide
+deck, and **uploading is switched off**. One container serves every
+visitor of a hosted instance and they share its filesystem, so a document
+uploaded there would be readable - and deletable - by whoever opens the
+page next. The Privacy page detects the switch and describes the hosted
+case rather than the local one.
+
+`requirements.txt` asks for CPU-only PyTorch wheels through an extra
+index. The default Linux wheel on PyPI bundles CUDA and runs to several
+gigabytes, which free hosting will not install; nothing here needs a GPU.
+If the deployment still runs out of memory, removing
+`sentence-transformers` is a working fallback rather than a failure: the
+app degrades to the hashing embedder and the lexical reranker, which is
+exactly what the evaluation measures the cost of.
 
 ---
 

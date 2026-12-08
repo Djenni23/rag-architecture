@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 # Keep the smoke test offline and fast unless asked otherwise.
 os.environ.setdefault("RAG_EMBEDDING_BACKEND", "hashing")
@@ -105,6 +106,33 @@ def test_the_privacy_and_terms_pages_render() -> None:
         app.switch_page(path).run()
         assert not app.exception, f"{path} raised: {[str(e) for e in app.exception]}"
         assert any(heading in t.value for t in app.title), f"{path} has no heading"
+
+
+def test_the_public_demo_does_not_offer_uploading() -> None:
+    """A hosted instance shares one filesystem between every visitor.
+
+    Leaving the uploader on there would publish one visitor's document to
+    the next, so the deployment switch has to actually remove it.
+    """
+    import importlib
+
+    from streamlit.testing.v1 import AppTest
+
+    import deployment
+
+    os.environ["RAG_PUBLIC_DEMO"] = "1"
+    try:
+        importlib.reload(deployment)
+        assert deployment.PUBLIC_DEMO, "the switch did not take effect"
+
+        app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=600)
+        app.run()
+        assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
+        assert not app.file_uploader, "the public demo still offers uploading"
+        assert app.chat_input, "the public demo cannot be asked anything"
+    finally:
+        del os.environ["RAG_PUBLIC_DEMO"]
+        importlib.reload(deployment)
 
 
 if __name__ == "__main__":
