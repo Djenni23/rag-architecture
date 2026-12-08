@@ -29,12 +29,13 @@ def test_app_renders_without_exception() -> None:
     app.run()
 
     assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
-    assert any("Course Revision Assistant" in t.value for t in app.title)
-    # The corpus summary and the module metrics must both be populated.
-    assert app.metric, "no metrics rendered - pipeline did not build"
-    chunk_metric = next(m for m in app.metric if m.label == "Chunks indexed")
-    assert int(chunk_metric.value) > 10, f"only {chunk_metric.value} chunks indexed"
+    assert any("Course revision assistant" in t.value for t in app.title)
+    assert app.chat_input, "the question input did not render"
     assert app.selectbox, "sidebar controls missing"
+    # Users must be able to add their own documents from the UI.
+    assert app.file_uploader, "the document uploader did not render"
+    # The corpus summary names how many chunks were indexed.
+    assert any("chunks" in e.label for e in app.expander), "corpus summary missing"
 
 
 def test_app_answers_a_question() -> None:
@@ -42,12 +43,51 @@ def test_app_answers_a_question() -> None:
 
     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=600)
     app.run()
-    app.text_input[0].set_value("Which metrics are used to evaluate retrieval?")
-    app.button[0].click().run()
+    app.chat_input[0].set_value("Which metrics are used to evaluate retrieval?").run()
 
     assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
-    assert any("Answer" in h.value for h in app.subheader), "no answer section rendered"
-    assert len(app.expander) > 1, "retrieved passages were not rendered"
+    assert len(app.chat_message) >= 2, "the question and its reply were not rendered"
+    assert any("Sources" in e.label for e in app.expander), "sources were not rendered"
+
+
+def test_a_user_document_is_indexed_and_listed() -> None:
+    """A file in the custom folder must reach the index, not just the disk.
+
+    This is the regression guard for the cache key: when the pipeline was
+    cached on the sidebar settings alone, a document added through the UI was
+    silently ignored.
+    """
+    from streamlit.testing.v1 import AppTest
+
+    custom_dir = PROJECT_ROOT / "data" / "raw" / "custom"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    marker = custom_dir / "smoke_test_document.md"
+    sentinel = "Zarquon beetles migrate every fourth winter across the Kessel plains."
+    marker.write_text(
+        f"""# Smoke test document
+
+{sentinel}
+""",
+        encoding="utf-8",
+    )
+
+    try:
+        app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=600)
+        app.run()
+        assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
+
+        listed = any(marker.name in c.value for c in app.caption)
+        assert listed, "the uploaded document was not listed in the sidebar"
+
+        app.chat_input[0].set_value("When do Zarquon beetles migrate?").run()
+        assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
+        rendered = " ".join(
+            [c.value for c in app.caption] + [m.value for m in app.markdown]
+            + [t.value for t in app.text]
+        )
+        assert marker.name in rendered, "the new document was not retrieved as a source"
+    finally:
+        marker.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

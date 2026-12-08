@@ -13,6 +13,7 @@ import logging
 import pickle
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -38,6 +39,17 @@ class ScoredChunk:
             "score": round(float(self.score), 4),
             "stage": self.stage,
         }
+
+
+@runtime_checkable
+class VectorStore(Protocol):
+    """Interface both backends satisfy (Modular RAG, slide 20)."""
+
+    name: str
+
+    def add(self, chunks: list[Chunk], vectors: np.ndarray) -> None: ...
+    def search(self, query_vector: np.ndarray, top_k: int = 5) -> list[ScoredChunk]: ...
+    def __len__(self) -> int: ...
 
 
 class NumpyVectorStore:
@@ -140,7 +152,7 @@ class ChromaVectorStore:
         return self.collection.count()
 
 
-def build_store(backend: str, directory: Path):
+def build_store(backend: str, directory: Path) -> VectorStore:
     """Factory so the backend is a one-line configuration change."""
     if backend == "chroma":
         try:

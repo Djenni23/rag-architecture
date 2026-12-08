@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import Counter
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -23,9 +24,18 @@ from .chunking import Chunk
 from .config import RetrievalConfig
 from .embeddings import Embedder
 from .query import tokenize, treat_query
-from .vectorstore import ScoredChunk
+from .vectorstore import ScoredChunk, VectorStore
 
 logger = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class Retriever(Protocol):
+    """Interface every retrieval strategy satisfies."""
+
+    name: str
+
+    def retrieve(self, query: str, top_k: int) -> list[ScoredChunk]: ...
 
 
 class DenseRetriever:
@@ -33,7 +43,7 @@ class DenseRetriever:
 
     name = "dense"
 
-    def __init__(self, store, embedder: Embedder) -> None:
+    def __init__(self, store: VectorStore, embedder: Embedder) -> None:
         self.store = store
         self.embedder = embedder
 
@@ -118,7 +128,9 @@ class HybridRetriever:
         return [ScoredChunk(found[key], score, "hybrid") for key, score in ranked]
 
 
-def build_retriever(config: RetrievalConfig, store, embedder: Embedder, chunks: list[Chunk]):
+def build_retriever(
+    config: RetrievalConfig, store: VectorStore, embedder: Embedder, chunks: list[Chunk]
+) -> Retriever:
     """Return the retriever named by the configuration."""
     dense = DenseRetriever(store, embedder)
     if config.mode == "dense":

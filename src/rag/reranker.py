@@ -19,12 +19,24 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from typing import Protocol, runtime_checkable
 
 from .config import RerankConfig
 from .query import tokenize, treat_query
 from .vectorstore import ScoredChunk
 
 logger = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class Reranker(Protocol):
+    """Interface every re-ranking strategy satisfies."""
+
+    name: str
+
+    def rerank(
+        self, query: str, candidates: list[ScoredChunk], top_k: int
+    ) -> list[ScoredChunk]: ...
 
 
 class CrossEncoderReranker:
@@ -94,7 +106,7 @@ class NoOpReranker:
         return candidates[:top_k]
 
 
-def build_reranker(config: RerankConfig):
+def build_reranker(config: RerankConfig) -> Reranker:
     """Instantiate the configured reranker, degrading gracefully."""
     if not config.enabled:
         return NoOpReranker()

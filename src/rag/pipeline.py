@@ -18,12 +18,12 @@ from typing import Any
 
 from .chunking import Chunk, chunk_corpus
 from .config import RAGConfig
-from .embeddings import build_embedder
-from .generator import build_generator
+from .embeddings import Embedder, build_embedder
+from .generator import Generator, build_generator
 from .loaders import load_corpus
-from .reranker import build_reranker
-from .retriever import build_retriever
-from .vectorstore import NumpyVectorStore, ScoredChunk, build_store
+from .reranker import Reranker, build_reranker
+from .retriever import Retriever, build_retriever
+from .vectorstore import NumpyVectorStore, ScoredChunk, VectorStore, build_store
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +56,12 @@ class RAGPipeline:
         self.config = config or RAGConfig()
         self.label = label
         self.chunks: list[Chunk] = []
-        self.store = None
-        self.embedder = None
-        self.retriever = None
-        self.reranker = None
-        self.generator = None
+        # Populated by index() or load_index(); None until then.
+        self.store: VectorStore | None = None
+        self.embedder: Embedder | None = None
+        self.retriever: Retriever | None = None
+        self.reranker: Reranker | None = None
+        self.generator: Generator | None = None
         self._indexed = False
 
     # ---------------------------------------------------------------- indexing
@@ -128,6 +129,8 @@ class RAGPipeline:
         return clone
 
     def _build_components(self) -> None:
+        if self.store is None or self.embedder is None:
+            raise RuntimeError("Index the corpus before building the components.")
         self.retriever = build_retriever(self.config.retrieval, self.store, self.embedder, self.chunks)
         self.reranker = build_reranker(self.config.rerank)
         self.generator = build_generator(self.config.generation)
@@ -135,17 +138,17 @@ class RAGPipeline:
     # ----------------------------------------------------------------- querying
     def retrieve(self, query: str) -> tuple[list[ScoredChunk], list[ScoredChunk], dict[str, float]]:
         """Retrieval only - used by the evaluation script (slide 51)."""
-        self._require_index()
+        retriever, reranker = self._require_index()
         retrieval_config = self.config.retrieval
         # Over-fetch, then let the reranker pick the final top_k (slide 19).
         fetch_k = retrieval_config.candidate_k if self.config.rerank.enabled else retrieval_config.top_k
 
         started = time.perf_counter()
-        candidates = self.retriever.retrieve(query, fetch_k)
+        candidates = retriever.retrieve(query, fetch_k)
         retrieval_time = time.perf_counter() - started
 
         started = time.perf_counter()
-        sources = self.reranker.rerank(query, candidates, retrieval_config.top_k)
+        sources = reranker.rerank(query, candidates, retrieval_config.top_k)
         rerank_time = time.perf_counter() - started
 
         return sources, candidates, {"retrieval": retrieval_time, "rerank": rerank_time}
@@ -166,6 +169,7 @@ class RAGPipeline:
 
         started = time.perf_counter()
         try:
+            assert self.generator is not None  # guaranteed by _require_index above
             text = self.generator.generate(query, sources)
         except Exception as exc:
             logger.error("Generation failed (%s); returning retrieved passages", exc)
@@ -191,9 +195,11 @@ class RAGPipeline:
             "chunks_indexed": str(len(self.chunks)),
         }
 
-    def _require_index(self) -> None:
-        if not self._indexed:
+    def _require_index(self) -> tuple[Retriever, Reranker]:
+        """Assert the pipeline is usable and hand back the narrowed components."""
+        if not self._indexed or self.retriever is None or self.reranker is None:
             raise RuntimeError("Pipeline is not indexed yet; call index() or load_index() first.")
+        return self.retriever, self.reranker
 
 
 def build_naive_pipeline(corpus_dir: Path | None = None) -> RAGPipeline:

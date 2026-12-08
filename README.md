@@ -65,7 +65,23 @@ starts is not proof that the page renders.
 |---|---|
 | `data/raw/course/` | The course deck (committed) |
 | `data/raw/public/` | 6 papers behind the deck, fetched by `scripts/download_corpus.py` (not committed) |
-| `data/raw/custom/` | Drop your own PDF / TXT / MD / DOCX / PPTX here |
+| `data/raw/custom/` | Your own documents |
+
+Add your own documents from the **Your documents** panel in the app's sidebar,
+or by copying files into `data/raw/custom/` and re-running the ingest step.
+Supported: PDF, TXT, MD, DOCX, PPTX. The same panel removes a document again.
+
+Two details make this work rather than appear to work:
+
+- The pipeline cache is keyed on a **fingerprint of the corpus** (every file's
+  path, size and modification time), not on the sidebar settings alone.
+  Without that, a document added through the UI would be silently ignored
+  until some other setting changed.
+- Uploads are written using the **base name only**, and the resolved path is
+  checked to be inside `data/raw/custom/`. A file named `../../config.toml`
+  would otherwise overwrite a project file. Deletion is restricted to that
+  same folder, so the course deck and the downloaded papers cannot be removed
+  through the UI. Both rules are covered by tests.
 
 The public papers are the primary sources the slides summarise - including the
 survey that defines the Naive / Advanced / Modular taxonomy of slides 13-21 -
@@ -196,8 +212,8 @@ embedded with MiniLM-L6-v2. Reproduce with `python eval/evaluate.py`.
 |---|---|---|---|---|---|---|---|
 | **naive** | dense | no | 0.741 | 0.681 | 0.628 | 0.800 | 28 ms |
 | bm25-only | lexical | no | 0.848 | 0.768 | 0.746 | 0.880 | **3 ms** |
-| hybrid-no-rerank | dense + BM25 | no | 0.789 | 0.740 | 0.707 | 0.840 | 32 ms |
-| **advanced** | dense + BM25 | yes | **0.853** | **0.793** | **0.755** | **0.920** | 3 779 ms |
+| hybrid-no-rerank | dense + BM25 | no | 0.789 | 0.740 | 0.707 | 0.840 | 21 ms |
+| **advanced** | dense + BM25 | yes | **0.853** | **0.793** | **0.755** | **0.920** | 3 053 ms |
 
 **Advanced RAG beats Naive RAG on every metric.** Accuracy rises from 0.800 to
 0.920, and mAP - the metric slide 51 singles out as the one that "cares if
@@ -208,7 +224,7 @@ Three findings that were *not* expected, and that matter more than the headline:
 
 **1. BM25 alone nearly matches the full Advanced pipeline, 1 000x faster.**
 Lexical search reaches Recall 0.848 against Advanced's 0.853, in 3 ms against
-3 779 ms. The honest explanation is that the gold questions reuse the deck's
+3 053 ms. The honest explanation is that the gold questions reuse the deck's
 own vocabulary - ask "what is a reranker" and the word "reranker" is literally
 on the target slide. Lexical matching is close to optimal under those
 conditions. Dense retrieval earns its cost on paraphrased questions, where no
@@ -231,7 +247,7 @@ cannot represent a list of unrelated topics. BM25 is immune, because an index
 slide contains each term only once, and the cross-encoder rejects these pages
 on sight.
 
-**What this means for the architecture.** The cross-encoder's 3.8 s per query
+**What this means for the architecture.** The cross-encoder's ~3 s per query
 on CPU buys +1.5 points of Recall over BM25 alone - a poor trade for an
 interactive app. A defensible production configuration would run BM25 and dense
 search, re-rank only when the top scores are close, and keep the cross-encoder
@@ -266,6 +282,7 @@ advanced-ai-hw/
 ├── requirements.txt
 ├── src/rag/
 │   ├── config.py           all settings; naive() and advanced() presets
+│   ├── corpus.py           add/remove user documents, corpus fingerprint
 │   ├── loaders.py          document parsing
 │   ├── chunking.py         chunking strategies + de-duplication
 │   ├── embeddings.py       MiniLM-L6-v2 + hashing fallback

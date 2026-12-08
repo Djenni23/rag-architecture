@@ -18,6 +18,10 @@ data/raw/public/*.pdf
 # were measured, not asserted. The raw per-question dump is regenerable.
 eval/results/results.json
 
+# Agent tooling, not part of the project
+.claude/
+.agents/
+
 # OS / editors
 .DS_Store
 Thumbs.db

@@ -1,0 +1,9 @@
+# Tooling configuration only. Dependencies live in requirements.txt and the
+# app runs from the source tree, so no build backend is declared.
+
+[tool.ty.environment]
+# The package lives under src/, and the tests import the evaluator by name.
+extra-paths = ["src", "eval"]
+# Third-party imports resolve against the active interpreter. In an
+# environment where the dependencies were installed with `pip install --user`,
+# ty reports them as unresolved; install into a virtualenv to silence that.

@@ -15,6 +15,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "eval"))
 
 import numpy as np  # noqa: E402
 
+from rag import corpus  # noqa: E402
 from rag.chunking import Chunk, chunk_corpus, chunk_document  # noqa: E402
 from rag.config import ChunkingConfig, EmbeddingConfig, RAGConfig  # noqa: E402
 from rag.embeddings import HashingEmbedder  # noqa: E402
@@ -126,6 +127,102 @@ def test_bm25_ranks_the_chunk_containing_the_term_first():
     ]
     results = BM25Retriever(chunks).retrieve("What is a reranker and why is it needed?", top_k=3)
     assert results and results[0].chunk.chunk_id == 0
+
+
+# ------------------------------------------------------- corpus file handling
+def test_upload_cannot_escape_the_corpus_folder():
+    import tempfile
+
+    hostile_names = ["../../escaped.pdf", r"..\..\escaped.pdf", "/etc/passwd.pdf"]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        target = root / "custom"
+        target.mkdir()
+        for index, hostile in enumerate(hostile_names):
+            # Distinct payloads, so an identical-content skip cannot hide a write.
+            destination, _written = corpus.save_upload(hostile, f"%PDF-{index}".encode(), target)
+            assert destination is not None, f"{hostile!r} should be kept as a bare name"
+            assert destination.parent == target.resolve(), f"{hostile!r} escaped to {destination}"
+
+        assert not (root / "escaped.pdf").exists(), "a file was written outside the corpus folder"
+        assert sorted(path.name for path in target.glob("*")) == ["escaped.pdf", "passwd.pdf"]
+
+
+def test_upload_rejects_unsupported_and_empty_names():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        target = Path(directory)
+        for bad in ("payload.exe", "script.py", "", "..", "."):
+            destination, written = corpus.save_upload(bad, b"x", target)
+            assert destination is None and not written, f"{bad!r} should be rejected"
+
+
+def test_identical_upload_is_not_rewritten():
+    """A rerun must not touch the file, or the fingerprint would keep changing."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        target = Path(directory)
+        first, written_first = corpus.save_upload("notes.md", b"content", target)
+        second, written_second = corpus.save_upload("notes.md", b"content", target)
+        assert written_first and not written_second
+        assert first == second
+
+
+def test_fingerprint_tracks_additions_and_removals():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        empty = corpus.fingerprint(root)
+
+        (root / "a.md").write_text("first document", encoding="utf-8")
+        with_one = corpus.fingerprint(root)
+        assert with_one != empty, "adding a document must change the cache key"
+        assert corpus.fingerprint(root) == with_one, "fingerprint must be stable"
+
+        (root / "b.md").write_text("second document", encoding="utf-8")
+        with_two = corpus.fingerprint(root)
+        assert with_two not in {empty, with_one}
+
+        (root / "b.md").unlink()
+        assert corpus.fingerprint(root) == with_one, "removal must restore the key"
+
+        # An unsupported file is not part of the corpus and must not count.
+        (root / "ignored.exe").write_bytes(b"binary")
+        assert corpus.fingerprint(root) == with_one
+
+
+def test_delete_refuses_paths_outside_the_user_folder():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        allowed = root / "custom"
+        allowed.mkdir()
+        protected = root / "course.pdf"
+        protected.write_bytes(b"%PDF")
+        mine = allowed / "mine.pdf"
+        mine.write_bytes(b"%PDF")
+
+        assert not corpus.delete_document(protected, allowed)
+        assert protected.exists(), "a file outside the user folder must survive"
+        assert corpus.delete_document(mine, allowed)
+        assert not mine.exists()
+        assert not corpus.delete_document(mine, allowed), "deleting twice is not an error"
+
+
+def test_list_documents_only_returns_supported_files():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "slides.pdf").write_bytes(b"%PDF")
+        (root / "notes.md").write_text("x", encoding="utf-8")
+        (root / "binary.exe").write_bytes(b"x")
+        assert [p.name for p in corpus.list_documents(root)] == ["notes.md", "slides.pdf"]
+        assert corpus.list_documents(root / "missing") == []
 
 
 # -------------------------------------------------------------------- metrics

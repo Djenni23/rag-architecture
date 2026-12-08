@@ -1,9 +1,9 @@
-"""Streamlit demo for the modular RAG system.
+"""Streamlit chat interface for the course revision assistant.
 
 The sidebar exposes every module of the pipeline, so the three architectures
-of slide 13 can be switched at runtime and compared side by side. The answer
-pane shows the retrieved passages, their scores, and what the reranker
-changed - the point slides 17-19 make about re-ranking.
+of slide 13 can be switched at runtime and compared. Each answer carries the
+passages it was built from, their scores, and what re-ranking changed - the
+point slides 17-19 make.
 
 Run:  streamlit run app.py
 """
@@ -11,44 +11,63 @@ from __future__ import annotations
 
 import os
 import sys
+import uuid
+from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from rag import corpus  # noqa: E402
 from rag.config import RAGConfig  # noqa: E402
+from rag.loaders import SUPPORTED_SUFFIXES  # noqa: E402
 from rag.pipeline import RAGPipeline  # noqa: E402
 
-st.set_page_config(page_title="Course Revision Assistant (RAG)", layout="wide")
+CUSTOM_DIR = PROJECT_ROOT / "data" / "raw" / "custom"
+CORPUS_DIR = PROJECT_ROOT / "data" / "raw"
+UPLOAD_TYPES = sorted(suffix.lstrip(".") for suffix in SUPPORTED_SUFFIXES)
+
+st.set_page_config(page_title="Course revision assistant", layout="wide")
 
 ARCHITECTURES = {
-    "Naive RAG (slides 14-15)": "naive",
     "Advanced RAG (slides 16-19)": "advanced",
+    "Naive RAG (slides 14-15)": "naive",
     "Modular RAG - custom (slide 20)": "modular",
 }
 
-# A mix of questions answered by the slides and questions that need the
-# papers, to show the corpus is doing real work.
-EXAMPLE_QUESTIONS = [
-    "What is a reranker and why is it needed?",
-    "Which metrics are used to evaluate retrieval?",
-    "What are the problems with Naive RAG?",
-    "What is LoRA low-rank adaptation?",
-    "What are the advantages and disadvantages of RAG compared to finetuning?",
-    "How is the rank r of a LoRA adapter chosen?",
-    "How does a bi-encoder differ from a cross-encoder?",
-    "What is multi-head attention?",
-]
+# Short chip labels mapped to the question actually asked. The first three are
+# answered by the slides, the last two need the papers.
+SUGGESTIONS = {
+    ":material/sort: What is a reranker?": "What is a reranker and why is it needed?",
+    ":material/analytics: Retrieval metrics": "Which metrics are used to evaluate retrieval?",
+    ":material/warning: Naive RAG problems": "What are the problems with Naive RAG?",
+    ":material/tune: LoRA": "What is LoRA low-rank adaptation and how is the rank chosen?",
+    ":material/compare_arrows: Bi- vs cross-encoder": "How does a bi-encoder differ from a cross-encoder?",
+}
+
+COLLECTION_LABELS = {
+    "course": "Course slides",
+    "public": "Research papers",
+    "custom": "Your documents",
+}
 
 
-@st.cache_resource(show_spinner=False)
+# max_entries bounds the cache: each distinct configuration holds a full set
+# of embeddings in memory, and every corpus change creates a new entry.
+@st.cache_resource(show_spinner=False, max_entries=3)
 def load_pipeline(
     architecture: str, retrieval_mode: str, rerank: bool, top_k: int, candidate_k: int,
     chunk_size: int, overlap: int, strategy: str, generation: str, embedding: str,
+    corpus: str,
 ) -> RAGPipeline:
-    """Build and index a pipeline. Cached per unique configuration."""
+    """Build and index a pipeline. Cached per configuration and corpus state.
+
+    ``corpus`` is the corpus fingerprint. It is not read inside the function:
+    it is here so that changing the documents produces a different cache key.
+    """
     config = {"naive": RAGConfig.naive, "advanced": RAGConfig.advanced}.get(architecture, RAGConfig)()
     config.retrieval.mode = retrieval_mode
     config.retrieval.top_k = top_k
@@ -62,11 +81,12 @@ def load_pipeline(
     return RAGPipeline(config, label=architecture).index(persist=False)
 
 
-def sidebar() -> dict:
+def sidebar() -> dict[str, Any]:
+    """Pipeline controls. Changing any of them re-indexes the corpus."""
     st.sidebar.title("Pipeline modules")
     st.sidebar.caption("Every module is swappable - the Modular RAG property of slide 20.")
 
-    label = st.sidebar.selectbox("Architecture", list(ARCHITECTURES), index=1)
+    label = st.sidebar.selectbox("Architecture", list(ARCHITECTURES))
     architecture = ARCHITECTURES[label]
     preset = architecture in {"naive", "advanced"}
 
@@ -74,9 +94,14 @@ def sidebar() -> dict:
     if preset:
         retrieval_mode = "dense" if architecture == "naive" else "hybrid"
         rerank = architecture == "advanced"
-        st.sidebar.info(f"Preset: `{retrieval_mode}` retrieval, re-ranking **{'on' if rerank else 'off'}**")
+        st.sidebar.info(
+            f"Preset: `{retrieval_mode}` retrieval, re-ranking "
+            f"**{'on' if rerank else 'off'}**. Pick *Modular* to change them."
+        )
     else:
-        retrieval_mode = st.sidebar.radio("Search", ["hybrid", "dense", "bm25"], horizontal=True)
+        retrieval_mode = st.sidebar.segmented_control(
+            "Search", ["hybrid", "dense", "bm25"], default="hybrid"
+        ) or "hybrid"
         rerank = st.sidebar.toggle("Re-ranking (slides 17-19)", value=True)
 
     top_k = st.sidebar.slider("Passages given to the LLM (top-k)", 1, 10, 5)
@@ -88,8 +113,6 @@ def sidebar() -> dict:
     overlap = st.sidebar.slider("Overlap (characters)", 0, 400, 120, step=20)
 
     st.sidebar.subheader("Models")
-    # RAG_EMBEDDING_BACKEND lets tests and CI pick the cheap backend without
-    # editing the app; the dropdown would otherwise always override it.
     options = ["auto", "sentence-transformers", "hashing"]
     preferred = os.getenv("RAG_EMBEDDING_BACKEND", "auto")
     embedding = st.sidebar.selectbox(
@@ -101,6 +124,10 @@ def sidebar() -> dict:
         "Generation", ["auto", "ollama", "openai", "extractive"],
         help="auto picks the first backend available: Ollama, then OpenAI, then extractive",
     )
+    st.sidebar.caption(
+        "Changing any setting rebuilds the index, which takes a couple of minutes "
+        "the first time for each combination."
+    )
     return {
         "architecture": architecture, "retrieval_mode": retrieval_mode, "rerank": rerank,
         "top_k": top_k, "candidate_k": candidate_k, "chunk_size": chunk_size,
@@ -109,71 +136,163 @@ def sidebar() -> dict:
     }
 
 
-COLLECTION_LABELS = {
-    "course": "Course slides",
-    "public": "Research papers",
-    "custom": "Your documents",
-}
+def document_manager() -> None:
+    """Sidebar panel to add and remove the user's own documents."""
+    st.sidebar.subheader("Your documents")
+
+    uploads = st.sidebar.file_uploader(
+        "Add documents",
+        type=UPLOAD_TYPES,
+        accept_multiple_files=True,
+        help="PDF, TXT, MD, DOCX or PPTX. Scanned PDFs without a text layer cannot be read.",
+        key="uploader",
+    )
+    if uploads:
+        added: list[str] = []
+        for upload in uploads:
+            destination, written = corpus.save_upload(
+                upload.name, upload.getvalue(), CUSTOM_DIR
+            )
+            if destination is None:
+                st.sidebar.warning(f"Skipped {upload.name}: unsupported or unsafe name.")
+            elif written:
+                added.append(destination.name)
+        if added:
+            st.sidebar.success(f"Added {', '.join(added)}. Re-indexing the corpus...")
+
+    documents = corpus.list_documents(CUSTOM_DIR)
+    if not documents:
+        st.sidebar.caption(
+            "No documents of your own yet. The course deck and the research "
+            "papers are always indexed."
+        )
+        return
+
+    for path in documents:
+        with st.sidebar.container(horizontal=True, vertical_alignment="center"):
+            st.caption(f"{path.name} ({path.stat().st_size / 1024:.0f} KB)")
+            with st.popover("", icon=":material/delete:"):
+                st.write(f"Remove **{path.name}** from the corpus?")
+                st.caption("This deletes the copy stored in data/raw/custom/.")
+                if st.button("Delete", key=f"delete_{path.name}", type="primary"):
+                    if corpus.delete_document(path, CUSTOM_DIR):
+                        st.rerun()
+                    else:
+                        st.error(f"Could not delete {path.name}.")
 
 
-def render_corpus(pipeline: RAGPipeline) -> None:
-    """Show what is actually indexed, grouped by corpus folder."""
-    from collections import Counter
-
+def corpus_summary(pipeline: RAGPipeline) -> None:
+    """What is actually indexed, grouped by corpus folder."""
     per_collection: Counter[str] = Counter()
     per_file: Counter[str] = Counter()
     for chunk in pipeline.chunks:
         per_collection[chunk.metadata.get("collection", "root")] += 1
         per_file[chunk.metadata.get("filename", chunk.source)] += 1
 
-    summary = " - ".join(
-        f"**{COLLECTION_LABELS.get(name, name)}**: {count} chunks"
+    components = pipeline.describe()
+    summary = " · ".join(
+        f"{COLLECTION_LABELS.get(name, name)}: {count}"
         for name, count in sorted(per_collection.items())
     )
-    st.markdown(f"Indexed corpus - {summary}")
-    with st.expander(f"{len(per_file)} documents indexed"):
+    with st.expander(
+        f"{len(per_file)} documents, {components['chunks_indexed']} chunks "
+        f"· retriever: {components['retriever']} · reranker: {components['reranker']}"
+    ):
+        st.markdown(f"**Chunks per collection** — {summary}")
         for filename, count in per_file.most_common():
             st.write(f"- `{filename}` ({count} chunks)")
+        st.markdown("**Active modules**")
+        st.json(components)
 
 
-def render_sources(answer) -> None:
-    st.subheader(f"Retrieved passages ({len(answer.sources)})")
-    for rank, scored in enumerate(answer.sources, start=1):
-        pages = scored.chunk.metadata.get("duplicate_pages")
-        also = f" (also on p.{', p.'.join(map(str, pages))})" if pages else ""
-        with st.expander(f"[{rank}] {scored.chunk.citation}{also} - score {scored.score:.3f} ({scored.stage})"):
-            st.text(scored.chunk.text)
+def render_reply(message: dict[str, Any]) -> None:
+    """Draw one assistant reply from stored data, history included."""
+    st.markdown(message["content"])
+    if message.get("note"):
+        st.caption(message["note"])
 
-
-def render_rerank_effect(answer) -> None:
-    """Show what re-ranking moved - the claim made on slides 17-19."""
-    if not answer.candidates or answer.sources and answer.sources[0].stage in {"dense", "bm25", "hybrid"}:
-        st.caption("Re-ranking is disabled in this configuration (Naive RAG behaviour).")
+    sources = message.get("sources", [])
+    if not sources:
         return
-    before = [c.chunk.citation for c in answer.candidates[: len(answer.sources)]]
-    after = [s.chunk.citation for s in answer.sources]
-    promoted = [c for c in after if c not in before]
-    left, right = st.columns(2)
-    left.markdown("**Before re-ranking** (retriever order)")
-    left.write("\n".join(f"{i}. {c}" for i, c in enumerate(before, 1)) or "-")
-    right.markdown("**After re-ranking** (cross-encoder / lexical)")
-    right.write("\n".join(f"{i}. {c}" for i, c in enumerate(after, 1)) or "-")
-    if promoted:
-        st.success(f"Re-ranking promoted into the top-{len(after)}: {', '.join(promoted)}")
-    else:
-        st.info("Re-ranking kept the same passages, only reordered them.")
+
+    if message.get("promoted") is not None:
+        with st.expander("What re-ranking changed"):
+            left, right = st.columns(2)
+            left.markdown("**Before** (retriever order)")
+            left.write("\n".join(f"{i}. {c}" for i, c in enumerate(message["before"], 1)) or "-")
+            right.markdown("**After** (reranker order)")
+            right.write("\n".join(f"{i}. {c}" for i, c in enumerate(message["after"], 1)) or "-")
+            if message["promoted"]:
+                st.success(f"Promoted into the top {len(message['after'])}: {', '.join(message['promoted'])}")
+            else:
+                st.info("Same passages, reordered only.")
+
+    with st.expander(f"Sources ({len(sources)})"):
+        for rank, source in enumerate(sources, start=1):
+            st.markdown(f"**[{rank}] {source['citation']}** — score {source['score']:.3f} ({source['stage']})")
+            st.text(source["text"])
+
+    if timings := message.get("timings"):
+        st.caption(" · ".join(f"{name}: {ms:.0f} ms" for name, ms in timings.items()))
+
+
+def build_message(pipeline: RAGPipeline, question: str) -> dict[str, Any]:
+    """Run the pipeline and store everything needed to redraw the reply."""
+    answer = pipeline.answer(question)
+    sources = [
+        {
+            "citation": scored.chunk.citation,
+            "text": scored.chunk.text,
+            "score": float(scored.score),
+            "stage": scored.stage,
+        }
+        for scored in answer.sources
+    ]
+
+    message: dict[str, Any] = {
+        "id": uuid.uuid4().hex,
+        "role": "assistant",
+        "content": answer.answer,
+        "sources": sources,
+        "timings": {name: value * 1000 for name, value in answer.timings.items()},
+    }
+
+    if pipeline.config.rerank.enabled and answer.candidates:
+        before = [c.chunk.citation for c in answer.candidates[: len(answer.sources)]]
+        after = [s["citation"] for s in sources]
+        message |= {"before": before, "after": after,
+                    "promoted": [c for c in after if c not in before]}
+
+    if pipeline.describe()["generator"] == "extractive":
+        message["note"] = (
+            "No LLM backend found, so this answer is extractive: sentences copied from "
+            "the sources. Start Ollama or set OPENAI_API_KEY for generated prose."
+        )
+    return message
 
 
 def main() -> None:
-    st.title("Course Revision Assistant")
+    st.title("Course revision assistant")
     st.caption(
-        "Ask questions about the Advanced AI course material and get answers "
-        "grounded in the documents, with a citation for every passage used. "
-        "Implements the Naive, Advanced and Modular RAG architectures from the "
-        "course deck *Masterclass: Retrieval-augmented generation*."
+        "Ask about the Advanced AI course material and get answers grounded in the "
+        "documents, with a citation for every passage used. Implements the Naive, "
+        "Advanced and Modular RAG architectures of the course deck."
     )
 
     settings = sidebar()
+    document_manager()
+    settings["corpus"] = corpus.fingerprint(CORPUS_DIR)
+
+    # Rendered before the slow indexing below, so the input is on screen
+    # immediately instead of appearing only once the corpus is ready.
+    prompt = st.chat_input(
+        placeholder="Ask about the course material...",
+        submit_mode="disable",
+        key="question",
+    )
+
+    messages: list[dict[str, Any]] = st.session_state.setdefault("messages", [])
+
     try:
         with st.spinner("Indexing the corpus (chunking, embedding, storing)..."):
             pipeline = load_pipeline(**settings)
@@ -185,44 +304,38 @@ def main() -> None:
         )
         return
 
-    components = pipeline.describe()
-    render_corpus(pipeline)
-    columns = st.columns(4)
-    columns[0].metric("Chunks indexed", components["chunks_indexed"])
-    columns[1].metric("Retriever", components["retriever"])
-    columns[2].metric("Reranker", components["reranker"])
-    columns[3].metric("Generator", components["generator"])
-    with st.expander("Active modules"):
-        st.json(components)
+    corpus_summary(pipeline)
 
-    st.divider()
-    chosen = st.selectbox("Example questions", ["-"] + EXAMPLE_QUESTIONS)
-    query = st.text_input(
-        "Your question", value="" if chosen == "-" else chosen,
-        placeholder="Ask anything about the indexed documents...",
-    )
+    for message in messages:
+        with st.chat_message(message["role"]):
+            if message["role"] == "user":
+                st.markdown(message["content"])
+            else:
+                render_reply(message)
 
-    if not st.button("Ask", type="primary") or not query.strip():
+    if not messages:
+        suggestions = st.empty()
+        picked = suggestions.pills(
+            "Try asking", list(SUGGESTIONS), label_visibility="collapsed",
+            key="suggestions",
+        )
+        if picked:
+            prompt = SUGGESTIONS[picked]
+        if prompt:
+            suggestions.empty()
+
+    if not prompt:
         return
 
-    with st.spinner("Retrieving and generating..."):
-        answer = pipeline.answer(query)
+    messages.append({"id": uuid.uuid4().hex, "role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.markdown(prompt)
 
-    st.subheader("Answer")
-    st.markdown(answer.answer)
-    if pipeline.generator.name == "extractive":
-        st.caption(
-            "No LLM backend found, so this answer is extractive: sentences copied "
-            "from the sources. Start Ollama or set OPENAI_API_KEY for generated prose."
-        )
-
-    timings = " | ".join(f"{k}: {v * 1000:.0f} ms" for k, v in answer.timings.items())
-    st.caption(f"Timings - {timings}")
-
-    st.divider()
-    render_rerank_effect(answer)
-    st.divider()
-    render_sources(answer)
+    with st.chat_message("assistant"):
+        with st.spinner("Retrieving and generating..."):
+            reply = build_message(pipeline, prompt)
+        render_reply(reply)
+    messages.append(reply)
 
 
 if __name__ == "__main__":

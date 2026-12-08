@@ -6,8 +6,8 @@ Metrics from course slide 51, measured at top-k = 5 over 25 gold questions.
 |---|---|---|---|---|---|
 | naive | 0.741 | 0.681 | 0.628 | 0.800 | 28 |
 | bm25-only | 0.848 | 0.768 | 0.746 | 0.880 | 3 |
-| hybrid-no-rerank | 0.789 | 0.740 | 0.707 | 0.840 | 32 |
-| advanced | 0.853 | 0.793 | 0.755 | 0.920 | 3779 |
+| hybrid-no-rerank | 0.789 | 0.740 | 0.707 | 0.840 | 21 |
+| advanced | 0.853 | 0.793 | 0.755 | 0.920 | 3053 |
 
 ## Active components per configuration
 

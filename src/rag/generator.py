@@ -16,6 +16,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from typing import Protocol, runtime_checkable
 
 from .config import GenerationConfig
 from .vectorstore import ScoredChunk
@@ -44,6 +45,17 @@ def format_context(chunks: list[ScoredChunk]) -> str:
 
 def build_prompt(query: str, chunks: list[ScoredChunk]) -> str:
     return f"Context passages:\n\n{format_context(chunks)}\n\nQuestion: {query}\n\nAnswer:"
+
+
+@runtime_checkable
+class Generator(Protocol):
+    """Interface every generation backend satisfies."""
+
+    name: str
+    model_name: str
+
+    def available(self) -> bool: ...
+    def generate(self, query: str, chunks: list[ScoredChunk]) -> str: ...
 
 
 class OllamaGenerator:
@@ -164,7 +176,7 @@ class ExtractiveGenerator:
         return " ".join(f"{sentence} {marker}" for _, sentence, marker in chosen)
 
 
-def build_generator(config: GenerationConfig | None = None):
+def build_generator(config: GenerationConfig | None = None) -> Generator:
     """Pick the first backend that is actually usable on this machine."""
     config = config or GenerationConfig()
     explicit = {"ollama": OllamaGenerator, "openai": OpenAIGenerator, "extractive": ExtractiveGenerator}
