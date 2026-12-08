@@ -52,12 +52,15 @@ COLLECTION_LABELS = {
 def load_pipeline(
     architecture: str, retrieval_mode: str, rerank: bool, top_k: int, candidate_k: int,
     chunk_size: int, overlap: int, strategy: str, generation: str, embedding: str,
-    corpus: str,
+    corpus: str, exclude: str,
 ) -> RAGPipeline:
     """Build and index a pipeline. Cached per configuration and corpus state.
 
     ``corpus`` is the corpus fingerprint. It is not read inside the function:
     it is here so that changing the documents produces a different cache key.
+    ``exclude`` is a comma-separated list of corpus folders to leave out - a
+    string rather than a tuple because cache keys have to be hashable and
+    stable.
     """
     config = {"naive": RAGConfig.naive, "advanced": RAGConfig.advanced}.get(architecture, RAGConfig)()
     config.retrieval.mode = retrieval_mode
@@ -69,7 +72,35 @@ def load_pipeline(
     config.chunking.strategy = strategy
     config.generation.backend = generation
     config.embedding.backend = embedding
-    return RAGPipeline(config, label=architecture).index(persist=False)
+    return RAGPipeline(config, label=architecture).index(
+        persist=False,
+        exclude_collections=tuple(name for name in exclude.split(",") if name),
+    )
+
+
+def scope_control() -> str:
+    """Choose which documents may be used to answer.
+
+    Only offered once the user has documents of their own: on a fresh clone
+    the shipped corpus is all there is, and a control whose only effect is
+    to empty the index would be a trap.
+    """
+    if not corpus.list_documents(CUSTOM_DIR):
+        return ""
+
+    st.sidebar.title("Answer from")
+    choice = st.sidebar.radio(
+        "Answer from",
+        ["My documents only", "Everything indexed"],
+        label_visibility="collapsed",
+        help=(
+            "The sample corpus shipped with the repository - the slide deck "
+            "and six research papers - is useful for a demo and noise when "
+            "you are working on your own material. Excluded documents are "
+            "not indexed at all, so nothing from them can reach an answer."
+        ),
+    )
+    return "course,public" if choice == "My documents only" else ""
 
 
 def sidebar() -> dict[str, Any]:
@@ -312,7 +343,10 @@ def main() -> None:
         "and Modular RAG architectures, switchable in the sidebar."
     )
 
-    settings = sidebar()
+    # Rendered first so it sits at the top of the sidebar: which documents
+    # may answer matters more than how the pipeline is wired.
+    settings = {"exclude": scope_control()}
+    settings |= sidebar()
     document_manager()
     settings["corpus"] = corpus.fingerprint(CORPUS_DIR)
 
@@ -331,10 +365,18 @@ def main() -> None:
             pipeline = load_pipeline(**settings)
     except Exception as exc:
         st.error(f"Could not build the pipeline: {exc}")
-        st.info(
-            "Drop PDF, TXT, MD, DOCX or PPTX files into `data/raw/custom/` and reload. "
-            "To fetch the public papers: `python scripts/download_corpus.py`"
-        )
+        if settings["exclude"]:
+            st.info(
+                "**Answer from** is set to *My documents only*, and none of "
+                "your documents could be read - a scanned PDF counts as "
+                "unreadable. Add a readable one, or switch back to "
+                "*Everything indexed*."
+            )
+        else:
+            st.info(
+                "Drop PDF, TXT, MD, DOCX or PPTX files into `data/raw/custom/` and reload. "
+                "To fetch the public papers: `python scripts/download_corpus.py`"
+            )
         return
 
     unreadable_documents(pipeline)

@@ -188,6 +188,26 @@ def test_unreadable_documents_are_reported_not_silently_skipped():
         assert all(f.reason for f in failures), "every failure needs a reason to show"
 
 
+def test_excluded_collections_are_not_loaded():
+    """The scope control and the evaluation both depend on this."""
+    import tempfile
+
+    from rag.loaders import load_corpus
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "custom").mkdir()
+        (root / "course").mkdir()
+        (root / "custom" / "mine.md").write_text("My own notes.", encoding="utf-8")
+        (root / "course" / "deck.md").write_text("The slide deck.", encoding="utf-8")
+
+        everything = load_corpus(root)
+        assert len(everything) == 2
+
+        mine = load_corpus(root, exclude_collections=("course", "public"))
+        assert [d.metadata["filename"] for d in mine] == ["mine.md"]
+
+
 # -------------------------------------------------------------- topic mining
 def test_phrases_do_not_bridge_dropped_words():
     assert "rank fusion" in phrases(["reciprocal", "rank", "fusion"])

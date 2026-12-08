@@ -75,6 +75,13 @@ Add your own documents from the **Your documents** panel in the app's sidebar,
 or by copying files into `data/raw/custom/` and re-running the ingest step.
 Supported: PDF, TXT, MD, DOCX, PPTX. The same panel removes a document again.
 
+Once you have documents of your own, an **Answer from** control appears at
+the top of the sidebar: *My documents only* or *Everything indexed*. It is not
+a display filter - the excluded folders are never loaded, never chunked and
+never embedded, so there is no path by which a passage from them could reach
+an answer. The two scopes are cached separately, so switching back is instant
+the second time.
+
 Two details make this work rather than appear to work:
 
 - The pipeline cache is keyed on a **fingerprint of the corpus** (every file's
