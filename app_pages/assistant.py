@@ -137,26 +137,25 @@ def documents_panel() -> str:
         return ""
 
     for path in documents:
-        # wrap=False keeps the remove control on the right of the name
-        # instead of dropping it onto a line of its own, which is what a
-        # fifty-character filename does in a sidebar.
-        with st.sidebar.container(
-            horizontal=True, wrap=False, vertical_alignment="center", gap=None
+        # One element per document, not a row of two inside a container:
+        # a container that is told not to wrap grows a scrollbar as soon as
+        # the filename is long, and a list of files should not scroll in
+        # two directions. The name is the control - it opens the removal
+        # confirmation - so nothing sits beside it.
+        with st.sidebar.popover(
+            shorten(path.name),
+            icon=":material/close:",
+            type="tertiary",
+            width="stretch",
+            help=f"{path.name} · {path.stat().st_size / 1024:.0f} KB · click to remove",
         ):
-            st.caption(
-                shorten(path.name),
-                width="stretch",
-                help=f"{path.name} · {path.stat().st_size / 1024:.0f} KB",
-            )
-            with st.popover("", icon=":material/close:", type="tertiary",
-                            help=f"Remove {path.name}"):
-                st.write(f"Remove **{path.name}** from the corpus?")
-                st.caption("This deletes the copy stored in data/raw/custom/.")
-                if st.button("Delete", key=f"delete_{path.name}", type="primary"):
-                    if corpus.delete_document(path, CUSTOM_DIR):
-                        st.rerun()
-                    else:
-                        st.error(f"Could not delete {path.name}.")
+            st.write(f"Remove **{path.name}** from the corpus?")
+            st.caption("This deletes the copy stored in data/raw/custom/.")
+            if st.button("Delete", key=f"delete_{path.name}", type="primary"):
+                if corpus.delete_document(path, CUSTOM_DIR):
+                    st.rerun()
+                else:
+                    st.error(f"Could not delete {path.name}.")
 
     # Offered only once there are documents of the user's own: on a fresh
     # clone the shipped corpus is all there is, and a control whose only

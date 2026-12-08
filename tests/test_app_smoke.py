@@ -76,7 +76,9 @@ def test_a_user_document_is_indexed_and_listed() -> None:
         app.run()
         assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
 
-        listed = any(marker.name in c.value for c in app.caption)
+        # The sidebar lists each document as the label of its own removal
+        # popover, whose body names the file in full.
+        listed = any(marker.name in m.value for m in app.markdown)
         assert listed, "the uploaded document was not listed in the sidebar"
 
         app.chat_input[0].set_value("When do Zarquon beetles migrate?").run()
