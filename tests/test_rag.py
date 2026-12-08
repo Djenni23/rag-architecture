@@ -279,6 +279,30 @@ def test_the_pipeline_declines_when_the_cross_encoder_says_nothing_matches():
     assert pipeline.grounded(scored(-11.1, "dense"))
 
 
+def test_the_extractive_answer_skips_questions_found_in_the_source():
+    """A revision guide writes the question out above its answer.
+
+    Scored on shared words alone, that heading is a perfect match for the
+    user's wording and beats the sentence below it that answers.
+    """
+    from rag.chunking import Chunk
+    from rag.config import GenerationConfig
+    from rag.generator import ExtractiveGenerator
+    from rag.vectorstore import ScoredChunk
+
+    text = (
+        "Question 6 What are the main stages of mathematical modeling? "
+        "The main stages of mathematical modeling are to define the problem, "
+        "identify the variables, and revise the model if needed."
+    )
+    chunk = ScoredChunk(Chunk(chunk_id="c1", text=text, source="g.md", metadata={}), 1.0)
+    answer = ExtractiveGenerator(GenerationConfig()).generate(
+        "What are the main stages of mathematical modeling?", [chunk]
+    )
+    assert "The main stages" in answer, "the answer itself was dropped"
+    assert "?" not in answer, f"a question was quoted as an answer: {answer}"
+
+
 # -------------------------------------------------------------- topic mining
 def test_phrases_do_not_bridge_dropped_words():
     assert "rank fusion" in phrases(["reciprocal", "rank", "fusion"])

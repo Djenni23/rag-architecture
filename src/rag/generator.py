@@ -165,6 +165,13 @@ class ExtractiveGenerator:
                 sentence = sentence.strip()
                 if len(sentence) < 30:
                     continue
+                # A question in the source is never the answer to one, and
+                # it scores highest of all: study notes, FAQs and exam
+                # guides write the question out, so the document's own
+                # heading matches the user's wording word for word and
+                # outranks the sentence underneath that actually answers.
+                if sentence.endswith("?"):
+                    continue
                 tokens = set(tokenize(sentence))
                 overlap = len(query_terms & tokens) / len(query_terms)
                 if overlap > 0:
