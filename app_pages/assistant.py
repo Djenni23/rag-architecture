@@ -76,6 +76,18 @@ def load_pipeline(
     )
 
 
+def shorten(filename: str, limit: int = 30) -> str:
+    """Trim the middle of a long filename, keeping the extension readable.
+
+    The full name and size stay available as the caption's tooltip.
+    """
+    if len(filename) <= limit:
+        return filename
+    stem, _, suffix = filename.rpartition(".")
+    keep = limit - len(suffix) - 2  # the ellipsis and the dot
+    return f"{stem[:keep]}….{suffix}"
+
+
 def documents_panel() -> str:
     """Documents, and what is allowed to answer.
 
@@ -84,21 +96,24 @@ def documents_panel() -> str:
     """
     st.sidebar.header("Documents", icon=":material/folder_open:")
 
-    uploads = st.sidebar.file_uploader(
-        "Add documents",
-        type=UPLOAD_TYPES,
-        accept_multiple_files=True,
-        label_visibility="collapsed",
-        help=(
-            "Any subject: PDF, TXT, MD, DOCX or PPTX. The text is read in "
-            "full, split into passages and indexed, so it can be questioned "
-            "straight away. In English, though - the embedding and "
-            "re-ranking models are English-only, so a document in another "
-            "language is indexed but retrieved poorly. A scanned PDF with no "
-            "text layer cannot be read at all."
-        ),
-        key="uploader",
-    )
+    # The drop zone is a tall block. Behind a popover it costs one line
+    # until it is actually needed.
+    with st.sidebar.popover("Add documents", icon=":material/upload:", width="stretch"):
+        uploads = st.file_uploader(
+            "Add documents",
+            type=UPLOAD_TYPES,
+            accept_multiple_files=True,
+            label_visibility="collapsed",
+            help=(
+                "Any subject: PDF, TXT, MD, DOCX or PPTX. The text is read "
+                "in full, split into passages and indexed, so it can be "
+                "questioned straight away. In English, though - the "
+                "embedding and re-ranking models are English-only, so a "
+                "document in another language is indexed but retrieved "
+                "poorly. A scanned PDF with no text layer cannot be read."
+            ),
+            key="uploader",
+        )
     if uploads:
         added: list[str] = []
         for upload in uploads:
@@ -122,9 +137,19 @@ def documents_panel() -> str:
         return ""
 
     for path in documents:
-        with st.sidebar.container(horizontal=True, vertical_alignment="center"):
-            st.caption(f"{path.name} · {path.stat().st_size / 1024:.0f} KB")
-            with st.popover("", icon=":material/delete:"):
+        # wrap=False keeps the remove control on the right of the name
+        # instead of dropping it onto a line of its own, which is what a
+        # fifty-character filename does in a sidebar.
+        with st.sidebar.container(
+            horizontal=True, wrap=False, vertical_alignment="center", gap=None
+        ):
+            st.caption(
+                shorten(path.name),
+                width="stretch",
+                help=f"{path.name} · {path.stat().st_size / 1024:.0f} KB",
+            )
+            with st.popover("", icon=":material/close:", type="tertiary",
+                            help=f"Remove {path.name}"):
                 st.write(f"Remove **{path.name}** from the corpus?")
                 st.caption("This deletes the copy stored in data/raw/custom/.")
                 if st.button("Delete", key=f"delete_{path.name}", type="primary"):
