@@ -393,7 +393,13 @@ def build_message(pipeline: RAGPipeline, question: str) -> dict[str, Any]:
         "role": "assistant",
         "content": answer.answer,
         "sources": sources,
-        "grounded": answer.grounded,
+        # Read defensively, like load_failures above and for the same
+        # reason: st.cache_resource hands back the pipeline object built on
+        # the first run, and a deployment that pulls new pages without
+        # restarting the process keeps answering through the old classes.
+        # A reply from one of those has no such field, and an AttributeError
+        # here takes down the whole page.
+        "grounded": getattr(answer, "grounded", True),
         "timings": {name: value * 1000 for name, value in answer.timings.items()},
     }
 
