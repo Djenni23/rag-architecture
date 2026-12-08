@@ -6,6 +6,7 @@ page module is a script: importing one would run the whole application.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import streamlit as st
 
@@ -26,12 +27,25 @@ def setting(name: str) -> str:
 def _hosted() -> bool:
     """True when something other than a laptop is running this.
 
-    Hugging Face names the Space it is serving in the environment. Reading
-    it means the read-only mode cannot be lost by forgetting to set a
-    variable, which is the failure that would matter: it would leave
-    strangers writing to a shared disk.
+    Read-only mode must not depend on remembering to set a variable: the
+    failure that matters is a public instance left writable, where one
+    visitor's upload is readable and deletable by the next. So the
+    environment is read directly, by two signs that cost nothing to check:
+
+    - Hugging Face names the Space it is serving.
+    - Streamlit Community Cloud checks the repository out under /mount/src,
+      a path no laptop uses.
+
+    Neither is a contract, which is why RAG_PUBLIC_DEMO still exists.
     """
-    return bool(os.getenv("SPACE_ID") or os.getenv("SPACE_HOST"))
+    if os.getenv("SPACE_ID") or os.getenv("SPACE_HOST"):
+        return True
+    return _looks_like_a_host(str(Path(__file__).resolve().parent))
+
+
+def _looks_like_a_host(root: str) -> bool:
+    """Whether this checkout sits where a host puts one."""
+    return root.startswith("/mount/src")
 
 
 # One container serves every visitor of a hosted instance, and they share

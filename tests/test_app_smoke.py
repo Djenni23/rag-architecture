@@ -135,6 +135,18 @@ def test_the_public_demo_does_not_offer_uploading() -> None:
         importlib.reload(deployment)
 
 
+def test_a_streamlit_cloud_checkout_is_read_only_without_being_told() -> None:
+    """The host checks the repository out under a path no laptop uses."""
+    import importlib
+
+    import deployment
+
+    assert not deployment._hosted(), "this checkout looks like a host"
+    assert deployment._looks_like_a_host("/mount/src/rag-architecture")
+    assert not deployment._looks_like_a_host("D:\advanced-ai-hw")
+    importlib.reload(deployment)
+
+
 def test_a_hosted_space_is_read_only_without_being_told() -> None:
     """Forgetting a variable must not be what decides this.
 

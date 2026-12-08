@@ -376,39 +376,42 @@ advanced-ai-hw/
 
 ## Running it publicly
 
-The app is hosted on Hugging Face Spaces. A Space is a container that stays
-up, which is what Streamlit needs: the session lives in the server's memory
-and talks to the browser over an open connection. Platforms built around
-request-and-die functions cannot hold that, whatever their size limits.
+Hosted on Streamlit Community Cloud: entry point `app.py`, dependencies in
+`requirements.txt`, deployed from this repository with no build step.
 
-The `space` branch is what the Space runs. It is `main` plus one commit
-replacing `README.md` with the Space's own front matter and description -
-the page visitors land on, which is a different audience from this file.
-To publish a change:
+Streamlit needs a process that stays up - the session lives in the
+server's memory and talks to the browser over an open connection - so
+platforms built around request-and-die functions cannot host it, whatever
+their size limits. Hugging Face Spaces could, until its free tier dropped
+compute in favour of static pages.
 
-```bash
-git checkout space && git merge main && git push space space:main
-git checkout main
+**A hosted instance is read-only.** One container serves every visitor and
+they share its filesystem, so a document uploaded there would be readable -
+and deletable - by whoever opens the page next. Uploading is switched off
+and the corpus is the committed slide deck. `deployment.py` works this out
+from the environment rather than from a setting someone has to remember:
+Hugging Face names the Space it serves, and Streamlit Community Cloud
+checks the repository out under `/mount/src`. Neither is a contract, so the
+switch remains:
+
+```toml
+# Advanced settings -> Secrets
+RAG_PUBLIC_DEMO = "1"
 ```
 
-Two things make a hosted instance behave differently from a laptop.
+The Privacy page branches on the same signal and describes the hosted case
+rather than the local one.
 
-**It is read-only.** One container serves every visitor and they share its
-filesystem, so a document uploaded there would be readable - and deletable -
-by whoever opens the page next. Uploading is therefore switched off and the
-corpus is the committed slide deck. `deployment.py` detects this from the
-`SPACE_ID` variable that Hugging Face sets, rather than from a switch
-someone has to remember; `RAG_PUBLIC_DEMO = "1"` forces the same mode on a
-host that announces itself less clearly. The Privacy page branches on it and
-describes the hosted case.
+**Memory is the constraint.** Community Cloud guarantees about 690 MB per
+app and allows up to 2.7 GB. PyTorch and the two models fit, but not with
+room to spare, which is why `requirements.txt` asks for CPU-only wheels
+through an extra index: the default Linux wheel bundles CUDA and runs to
+several gigabytes, and nothing here needs a GPU.
 
-**PyTorch comes from the CPU index.** The default Linux wheel on PyPI
-bundles CUDA and runs to several gigabytes. Nothing here needs a GPU.
-
-If a host runs out of memory anyway, dropping `sentence-transformers` is a
-working fallback rather than a failure: the app degrades to the hashing
-embedder and the lexical reranker, which is exactly what the evaluation
-measures the cost of.
+If an instance runs out of memory anyway, dropping `sentence-transformers`
+is a working fallback rather than a failure. The app degrades to the
+hashing embedder and the lexical reranker, which is exactly what the
+evaluation measures the cost of.
 
 ---
 
