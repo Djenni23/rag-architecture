@@ -4,7 +4,8 @@
 - the deployed copy. Add your own documents or question the course deck it
 ships with; uploads there are private to your session and discarded when
 the server restarts. It sleeps after a few quiet days, so the first visit
-may take a minute to wake it.
+may take a minute to wake it. A seven-slide overview of the project is in
+[`presentation.pptx`](presentation.pptx).
 
 A Retrieval-Augmented Generation system built for the **Advanced AI** course,
 implementing the three architectures described in the course deck
