@@ -14,8 +14,9 @@ data/index/
 # Public papers: fetched by `python scripts/download_corpus.py`, not redistributed here
 data/raw/public/*.pdf
 
-# Evaluation output
-eval/results/
+# Evaluation output: the report is committed as evidence that the metrics
+# were measured, not asserted. The raw per-question dump is regenerable.
+eval/results/results.json
 
 # OS / editors
 .DS_Store
