@@ -31,7 +31,13 @@ CUSTOM_DIR = PROJECT_ROOT / "data" / "raw" / "custom"
 CORPUS_DIR = PROJECT_ROOT / "data" / "raw"
 UPLOAD_TYPES = sorted(suffix.lstrip(".") for suffix in SUPPORTED_SUFFIXES)
 
-st.set_page_config(page_title="Ask your documents", layout="wide")
+st.set_page_config(
+    page_title="Ask your documents",
+    page_icon=":material/quick_reference_all:",
+    # Centred rather than wide: this is a reading surface - questions,
+    # answers and quoted passages - and full-width prose is hard to read.
+    layout="centered",
+)
 
 ARCHITECTURES = {
     "Advanced RAG (slides 16-19)": "advanced",
@@ -78,95 +84,27 @@ def load_pipeline(
     )
 
 
-def scope_control() -> str:
-    """Choose which documents may be used to answer.
+def documents_panel() -> str:
+    """Documents, and what is allowed to answer.
 
-    Only offered once the user has documents of their own: on a fresh clone
-    the shipped corpus is all there is, and a control whose only effect is
-    to empty the index would be a trap.
+    First in the sidebar because this is the part the user operates. It
+    returns the corpus folders to exclude from indexing.
     """
-    if not corpus.list_documents(CUSTOM_DIR):
-        return ""
-
-    st.sidebar.title("Answer from")
-    choice = st.sidebar.radio(
-        "Answer from",
-        ["My documents only", "Everything indexed"],
-        label_visibility="collapsed",
-        help=(
-            "The sample corpus shipped with the repository - the slide deck "
-            "and six research papers - is useful for a demo and noise when "
-            "you are working on your own material. Excluded documents are "
-            "not indexed at all, so nothing from them can reach an answer."
-        ),
-    )
-    return "course,public" if choice == "My documents only" else ""
-
-
-def sidebar() -> dict[str, Any]:
-    """Pipeline controls. Changing any of them re-indexes the corpus."""
-    st.sidebar.title("Pipeline modules")
-    st.sidebar.caption("Every module is swappable - the Modular RAG property of slide 20.")
-
-    label = st.sidebar.selectbox("Architecture", list(ARCHITECTURES))
-    architecture = ARCHITECTURES[label]
-    preset = architecture in {"naive", "advanced"}
-
-    st.sidebar.subheader("Retrieval")
-    if preset:
-        retrieval_mode = "dense" if architecture == "naive" else "hybrid"
-        rerank = architecture == "advanced"
-        st.sidebar.info(
-            f"Preset: `{retrieval_mode}` retrieval, re-ranking "
-            f"**{'on' if rerank else 'off'}**. Pick *Modular* to change them."
-        )
-    else:
-        retrieval_mode = st.sidebar.segmented_control(
-            "Search", ["hybrid", "dense", "bm25"], default="hybrid"
-        ) or "hybrid"
-        rerank = st.sidebar.toggle("Re-ranking (slides 17-19)", value=True)
-
-    top_k = st.sidebar.slider("Passages given to the LLM (top-k)", 1, 10, 5)
-    candidate_k = st.sidebar.slider("Candidates fetched before re-ranking", top_k, 50, max(20, top_k))
-
-    st.sidebar.subheader("Chunking")
-    strategy = st.sidebar.selectbox("Strategy", ["recursive", "sentence", "fixed"])
-    chunk_size = st.sidebar.slider("Chunk size (characters)", 200, 2000, 800, step=100)
-    overlap = st.sidebar.slider("Overlap (characters)", 0, 400, 120, step=20)
-
-    st.sidebar.subheader("Models")
-    options = ["auto", "sentence-transformers", "hashing"]
-    preferred = os.getenv("RAG_EMBEDDING_BACKEND", "auto")
-    embedding = st.sidebar.selectbox(
-        "Embeddings", options,
-        index=options.index(preferred) if preferred in options else 0,
-        help="auto = MiniLM-L6-v2 (slide 14) if installed, else the hashing fallback",
-    )
-    generation = st.sidebar.selectbox(
-        "Generation", ["auto", "ollama", "openai", "extractive"],
-        help="auto picks the first backend available: Ollama, then OpenAI, then extractive",
-    )
-    st.sidebar.caption(
-        "Changing any setting rebuilds the index, which takes a couple of minutes "
-        "the first time for each combination."
-    )
-    return {
-        "architecture": architecture, "retrieval_mode": retrieval_mode, "rerank": rerank,
-        "top_k": top_k, "candidate_k": candidate_k, "chunk_size": chunk_size,
-        "overlap": overlap, "strategy": strategy, "generation": generation,
-        "embedding": embedding,
-    }
-
-
-def document_manager() -> None:
-    """Sidebar panel to add and remove the user's own documents."""
-    st.sidebar.subheader("Your documents")
+    st.sidebar.header("Documents", icon=":material/folder_open:")
 
     uploads = st.sidebar.file_uploader(
         "Add documents",
         type=UPLOAD_TYPES,
         accept_multiple_files=True,
-        help="Any subject: PDF, TXT, MD, DOCX or PPTX. The text is read in full, split into passages and indexed, so questions can be asked about it straight away. In English, though - the embedding and re-ranking models are English-only, so a document in another language is indexed but retrieved poorly. Scanned PDFs without a text layer cannot be read at all.",
+        label_visibility="collapsed",
+        help=(
+            "Any subject: PDF, TXT, MD, DOCX or PPTX. The text is read in "
+            "full, split into passages and indexed, so it can be questioned "
+            "straight away. In English, though - the embedding and "
+            "re-ranking models are English-only, so a document in another "
+            "language is indexed but retrieved poorly. A scanned PDF with no "
+            "text layer cannot be read at all."
+        ),
         key="uploader",
     )
     if uploads:
@@ -180,20 +118,20 @@ def document_manager() -> None:
             elif written:
                 added.append(destination.name)
         if added:
-            st.sidebar.success(f"Added {', '.join(added)}. Re-indexing the corpus...")
+            st.sidebar.success(f"Added {', '.join(added)}. Re-indexing...")
 
     documents = corpus.list_documents(CUSTOM_DIR)
     if not documents:
         st.sidebar.caption(
-            "No documents of your own yet. The sample corpus shipped with the "
+            "Nothing of yours yet. The sample corpus that ships with the "
             "repository - a slide deck and six research papers - is indexed "
             "meanwhile, so there is something to ask about."
         )
-        return
+        return ""
 
     for path in documents:
         with st.sidebar.container(horizontal=True, vertical_alignment="center"):
-            st.caption(f"{path.name} ({path.stat().st_size / 1024:.0f} KB)")
+            st.caption(f"{path.name} · {path.stat().st_size / 1024:.0f} KB")
             with st.popover("", icon=":material/delete:"):
                 st.write(f"Remove **{path.name}** from the corpus?")
                 st.caption("This deletes the copy stored in data/raw/custom/.")
@@ -202,6 +140,83 @@ def document_manager() -> None:
                         st.rerun()
                     else:
                         st.error(f"Could not delete {path.name}.")
+
+    # Offered only once there are documents of the user's own: on a fresh
+    # clone the shipped corpus is all there is, and a control whose only
+    # effect would be to empty the index is a trap.
+    choice = st.sidebar.segmented_control(
+        "Answer from",
+        ["My documents", "Everything"],
+        default="My documents",
+        required=True,
+        help=(
+            "The shipped slide deck and research papers are useful for a demo "
+            "and noise when you are working on your own material. Excluded "
+            "documents are never indexed, so nothing in them can reach an "
+            "answer."
+        ),
+    )
+    return "course,public" if choice == "My documents" else ""
+
+
+def sidebar() -> dict[str, Any]:
+    """Pipeline controls. Changing any of them re-indexes the corpus.
+
+    Every module is swappable - the Modular RAG property of slide 20 - but a
+    wall of sliders is a poor first impression, so only the architecture is
+    on screen and the modules sit behind collapsed sections.
+    """
+    st.sidebar.header("Pipeline", icon=":material/account_tree:")
+    label = st.sidebar.selectbox("Architecture", list(ARCHITECTURES))
+    architecture = ARCHITECTURES[label]
+    preset = architecture in {"naive", "advanced"}
+
+    with st.sidebar.expander("Retrieval", icon=":material/search:"):
+        if preset:
+            retrieval_mode = "dense" if architecture == "naive" else "hybrid"
+            rerank = architecture == "advanced"
+            st.caption(
+                f"This preset fixes retrieval to `{retrieval_mode}` and "
+                f"re-ranking **{'on' if rerank else 'off'}**. "
+                "Pick *Modular* to change them."
+            )
+        else:
+            retrieval_mode = st.segmented_control(
+                "Search", ["hybrid", "dense", "bm25"], default="hybrid", required=True
+            )
+            rerank = st.toggle("Re-ranking (slides 17-19)", value=True)
+        top_k = st.slider("Passages used to answer", 1, 10, 5)
+        candidate_k = st.slider("Candidates before re-ranking", top_k, 50, max(20, top_k))
+
+    with st.sidebar.expander("Chunking", icon=":material/content_cut:"):
+        strategy = st.selectbox("Strategy", ["recursive", "sentence", "fixed"])
+        chunk_size = st.slider("Chunk size (characters)", 200, 2000, 800, step=100)
+        overlap = st.slider("Overlap (characters)", 0, 400, 120, step=20)
+
+    with st.sidebar.expander("Models", icon=":material/network_node:"):
+        options = ["auto", "sentence-transformers", "hashing"]
+        preferred = os.getenv("RAG_EMBEDDING_BACKEND", "auto")
+        embedding = st.selectbox(
+            "Embeddings", options,
+            index=options.index(preferred) if preferred in options else 0,
+            help="auto = MiniLM-L6-v2 (slide 14) if installed, else the hashing fallback",
+        )
+        generation = st.selectbox(
+            "Generation", ["auto", "ollama", "openai", "extractive"],
+            help="auto picks the first backend available: Ollama, then OpenAI, then extractive",
+        )
+        st.caption(
+            "Changing a setting rebuilds the index, which takes a couple of "
+            "minutes the first time for each combination."
+        )
+
+    st.sidebar.caption("Every module is swappable - the Modular RAG property of slide 20.")
+    return {
+        "architecture": architecture, "retrieval_mode": retrieval_mode, "rerank": rerank,
+        "top_k": top_k, "candidate_k": candidate_k, "chunk_size": chunk_size,
+        "overlap": overlap, "strategy": strategy, "generation": generation,
+        "embedding": embedding,
+    }
 
 
 def unreadable_documents(pipeline: RAGPipeline) -> None:
@@ -345,9 +360,8 @@ def main() -> None:
 
     # Rendered first so it sits at the top of the sidebar: which documents
     # may answer matters more than how the pipeline is wired.
-    settings = {"exclude": scope_control()}
+    settings = {"exclude": documents_panel()}
     settings |= sidebar()
-    document_manager()
     settings["corpus"] = corpus.fingerprint(CORPUS_DIR)
 
     # Rendered before the slow indexing below, so the input is on screen
