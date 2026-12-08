@@ -14,6 +14,12 @@ data/index/
 # Public papers: fetched by `python scripts/download_corpus.py`, not redistributed here
 data/raw/public/*.pdf
 
+# Your own documents: they stay on your machine. They are not part of the
+# deliverable, and a repository on GitHub is the wrong place for a personal
+# or internal file. The folder's README is kept so the folder exists.
+data/raw/custom/*
+!data/raw/custom/README.md
+
 # Evaluation output: the report is committed as evidence that the metrics
 # were measured, not asserted. The raw per-question dump is regenerable.
 eval/results/results.json

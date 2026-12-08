@@ -1,4 +1,4 @@
-"""Streamlit chat interface for the course revision assistant.
+"""Streamlit chat interface for the document question-answering app.
 
 The sidebar exposes every module of the pipeline, so the three architectures
 of slide 13 can be switched at runtime and compared. Each answer carries the
@@ -25,12 +25,13 @@ from rag import corpus  # noqa: E402
 from rag.config import RAGConfig  # noqa: E402
 from rag.loaders import SUPPORTED_SUFFIXES  # noqa: E402
 from rag.pipeline import RAGPipeline  # noqa: E402
+from rag.topics import suggest_topics  # noqa: E402
 
 CUSTOM_DIR = PROJECT_ROOT / "data" / "raw" / "custom"
 CORPUS_DIR = PROJECT_ROOT / "data" / "raw"
 UPLOAD_TYPES = sorted(suffix.lstrip(".") for suffix in SUPPORTED_SUFFIXES)
 
-st.set_page_config(page_title="Course revision assistant", layout="wide")
+st.set_page_config(page_title="Ask your documents", layout="wide")
 
 ARCHITECTURES = {
     "Advanced RAG (slides 16-19)": "advanced",
@@ -38,18 +39,8 @@ ARCHITECTURES = {
     "Modular RAG - custom (slide 20)": "modular",
 }
 
-# Short chip labels mapped to the question actually asked. The first three are
-# answered by the slides, the last two need the papers.
-SUGGESTIONS = {
-    ":material/sort: What is a reranker?": "What is a reranker and why is it needed?",
-    ":material/analytics: Retrieval metrics": "Which metrics are used to evaluate retrieval?",
-    ":material/warning: Naive RAG problems": "What are the problems with Naive RAG?",
-    ":material/tune: LoRA": "What is LoRA low-rank adaptation and how is the rank chosen?",
-    ":material/compare_arrows: Bi- vs cross-encoder": "How does a bi-encoder differ from a cross-encoder?",
-}
-
 COLLECTION_LABELS = {
-    "course": "Course slides",
+    "course": "Slide deck",
     "public": "Research papers",
     "custom": "Your documents",
 }
@@ -144,7 +135,7 @@ def document_manager() -> None:
         "Add documents",
         type=UPLOAD_TYPES,
         accept_multiple_files=True,
-        help="PDF, TXT, MD, DOCX or PPTX, in English. The embedding and re-ranking models are English-only, so documents in another language are indexed but retrieved poorly. Scanned PDFs without a text layer cannot be read at all.",
+        help="Any subject: PDF, TXT, MD, DOCX or PPTX. The text is read in full, split into passages and indexed, so questions can be asked about it straight away. In English, though - the embedding and re-ranking models are English-only, so a document in another language is indexed but retrieved poorly. Scanned PDFs without a text layer cannot be read at all.",
         key="uploader",
     )
     if uploads:
@@ -163,8 +154,9 @@ def document_manager() -> None:
     documents = corpus.list_documents(CUSTOM_DIR)
     if not documents:
         st.sidebar.caption(
-            "No documents of your own yet. The course deck and the research "
-            "papers are always indexed."
+            "No documents of your own yet. The sample corpus shipped with the "
+            "repository - a slide deck and six research papers - is indexed "
+            "meanwhile, so there is something to ask about."
         )
         return
 
@@ -179,6 +171,27 @@ def document_manager() -> None:
                         st.rerun()
                     else:
                         st.error(f"Could not delete {path.name}.")
+
+
+def unreadable_documents(pipeline: RAGPipeline) -> None:
+    """Name the files that were found but could not be read.
+
+    Silence here is the worst outcome: the document sits in the sidebar, the
+    user assumes their question is being answered from it, and it was never
+    in the index at all.
+    """
+    if not pipeline.load_failures:
+        return
+    with st.container(border=True):
+        st.warning(
+            f"{len(pipeline.load_failures)} document(s) could not be read, so "
+            "nothing in them can be used in an answer:",
+            icon=":material/report:",
+        )
+        for failure in pipeline.load_failures:
+            st.markdown(f"**{failure.filename}** - {failure.reason}")
+            if failure.hint:
+                st.caption(failure.hint)
 
 
 def corpus_summary(pipeline: RAGPipeline) -> None:
@@ -271,12 +284,26 @@ def build_message(pipeline: RAGPipeline, question: str) -> dict[str, Any]:
     return message
 
 
+def suggestion_chips(pipeline: RAGPipeline) -> dict[str, str]:
+    """Starter questions built from the indexed documents, not hard-coded.
+
+    Whatever is in the corpus decides what is offered, so the chips still
+    make sense after the user replaces every document with their own.
+    """
+    return {
+        f":material/search: {topic}": f"What do the documents say about {topic}?"
+        for topic in suggest_topics(pipeline.chunks)
+    }
+
+
 def main() -> None:
-    st.title("Course revision assistant")
+    st.title("Ask your documents")
     st.caption(
-        "Ask about the Advanced AI course material and get answers grounded in the "
-        "documents, with a citation for every passage used. Implements the Naive, "
-        "Advanced and Modular RAG architectures of the course deck."
+        "Upload documents on any subject and ask questions about them. Every "
+        "answer is built only from the passages retrieved from your files, and "
+        "each one is quoted with the document and page it came from, so nothing "
+        "has to be taken on trust. Retrieval runs through the Naive, Advanced "
+        "and Modular RAG architectures, switchable in the sidebar."
     )
 
     settings = sidebar()
@@ -286,7 +313,7 @@ def main() -> None:
     # Rendered before the slow indexing below, so the input is on screen
     # immediately instead of appearing only once the corpus is ready.
     prompt = st.chat_input(
-        placeholder="Ask about the course material...",
+        placeholder="Ask a question about your documents...",
         submit_mode="disable",
         key="question",
     )
@@ -304,6 +331,7 @@ def main() -> None:
         )
         return
 
+    unreadable_documents(pipeline)
     corpus_summary(pipeline)
 
     for message in messages:
@@ -313,14 +341,16 @@ def main() -> None:
             else:
                 render_reply(message)
 
-    if not messages:
+    if not messages and (chips := suggestion_chips(pipeline)):
         suggestions = st.empty()
-        picked = suggestions.pills(
-            "Try asking", list(SUGGESTIONS), label_visibility="collapsed",
-            key="suggestions",
-        )
+        with suggestions.container():
+            st.caption("Topics found in the indexed documents:")
+            picked = st.pills(
+                "Try asking", list(chips), label_visibility="collapsed",
+                key="suggestions",
+            )
         if picked:
-            prompt = SUGGESTIONS[picked]
+            prompt = chips[picked]
         if prompt:
             suggestions.empty()
 

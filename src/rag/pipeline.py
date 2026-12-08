@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from .chunking import Chunk, chunk_corpus
 from .config import RAGConfig
 from .embeddings import Embedder, build_embedder
 from .generator import Generator, build_generator
-from .loaders import load_corpus
+from .loaders import LoadFailure, load_corpus
 from .reranker import Reranker, build_reranker
 from .retriever import Retriever, build_retriever
 from .vectorstore import NumpyVectorStore, ScoredChunk, VectorStore, build_store
@@ -56,6 +57,8 @@ class RAGPipeline:
         self.config = config or RAGConfig()
         self.label = label
         self.chunks: list[Chunk] = []
+        # Documents found but not readable, for the UI to report.
+        self.load_failures: list[LoadFailure] = []
         # Populated by index() or load_index(); None until then.
         self.store: VectorStore | None = None
         self.embedder: Embedder | None = None
@@ -65,12 +68,25 @@ class RAGPipeline:
         self._indexed = False
 
     # ---------------------------------------------------------------- indexing
-    def index(self, corpus_dir: Path | None = None, persist: bool = True) -> "RAGPipeline":
-        """Run steps 1-3: load, chunk, embed and store the corpus."""
+    def index(
+        self,
+        corpus_dir: Path | None = None,
+        persist: bool = True,
+        exclude_collections: Iterable[str] = (),
+    ) -> "RAGPipeline":
+        """Run steps 1-3: load, chunk, embed and store the corpus.
+
+        ``exclude_collections`` skips top-level folders of the corpus; the
+        evaluation passes ``("custom",)`` to stay reproducible.
+        """
         corpus_dir = Path(corpus_dir or self.config.corpus_dir)
         started = time.perf_counter()
 
-        documents = load_corpus(corpus_dir)
+        self.load_failures = []
+        documents = load_corpus(
+            corpus_dir, failures=self.load_failures,
+            exclude_collections=exclude_collections,
+        )
         if not documents:
             raise RuntimeError(
                 f"No readable documents found in {corpus_dir}. "
@@ -122,6 +138,7 @@ class RAGPipeline:
             raise ValueError("clone_with requires identical embedding configuration")
         clone = RAGPipeline(config, label=label)
         clone.chunks = self.chunks
+        clone.load_failures = self.load_failures
         clone.store = self.store
         clone.embedder = self.embedder
         clone._build_components()

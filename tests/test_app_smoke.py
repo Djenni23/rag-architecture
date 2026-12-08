@@ -29,7 +29,7 @@ def test_app_renders_without_exception() -> None:
     app.run()
 
     assert not app.exception, f"app raised: {[str(e) for e in app.exception]}"
-    assert any("Course revision assistant" in t.value for t in app.title)
+    assert any("Ask your documents" in t.value for t in app.title)
     assert app.chat_input, "the question input did not render"
     assert app.selectbox, "sidebar controls missing"
     # Users must be able to add their own documents from the UI.

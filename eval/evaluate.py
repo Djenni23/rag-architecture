@@ -192,7 +192,9 @@ def write_report(results: list[ConfigResult], output_dir: Path, top_k: int) -> P
         "# Retrieval evaluation",
         "",
         f"Metrics from course slide 51, measured at top-k = {top_k} over "
-        f"{results[0].questions} gold questions.",
+        f"{results[0].questions} gold questions, on the committed corpus "
+        f"only (the slide deck and the six papers; documents uploaded into "
+        f"`data/raw/custom/` are excluded so the run is reproducible).",
         "",
         "| configuration | Recall@k | MRR | mAP | Accuracy | latency (ms) |",
         "|---|---|---|---|---|---|",
@@ -252,7 +254,12 @@ def main() -> None:
     for name in names:
         config = make_config(name, args.top_k)
         if base is None:
-            base = RAGPipeline(config, label=name).index(persist=False)
+            # The gold questions are about the committed corpus, so the
+            # user's own uploads are left out: the numbers in the report must
+            # be reproducible from a fresh clone.
+            base = RAGPipeline(config, label=name).index(
+                persist=False, exclude_collections=("custom",)
+            )
             pipeline = base
         else:
             # Same chunks and embeddings for every configuration: only the

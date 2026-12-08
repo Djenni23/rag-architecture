@@ -20,8 +20,9 @@ from rag.chunking import Chunk, chunk_corpus, chunk_document  # noqa: E402
 from rag.config import ChunkingConfig, EmbeddingConfig, RAGConfig  # noqa: E402
 from rag.embeddings import HashingEmbedder  # noqa: E402
 from rag.loaders import Document  # noqa: E402
-from rag.query import treat_query  # noqa: E402
+from rag.query import available_acronyms, treat_query  # noqa: E402
 from rag.retriever import BM25Retriever  # noqa: E402
+from rag.topics import phrases, suggest_topics  # noqa: E402
 from rag.vectorstore import NumpyVectorStore, ScoredChunk  # noqa: E402
 
 import evaluate as ev  # noqa: E402
@@ -127,6 +128,95 @@ def test_bm25_ranks_the_chunk_containing_the_term_first():
     ]
     results = BM25Retriever(chunks).retrieve("What is a reranker and why is it needed?", top_k=3)
     assert results and results[0].chunk.chunk_id == 0
+
+
+def test_acronyms_expand_only_when_the_corpus_defines_them():
+    """The corpus is whatever the user uploads, so expansion is conditional.
+
+    "map" means mean average precision in a retrieval deck and nothing of the
+    kind in a geography handout. The expansion must be present as a phrase:
+    a document that happens to contain "mean" and "average" separately has
+    not defined the acronym.
+    """
+    retrieval_corpus = "Mean average precision summarises the ranking quality."
+    assert "map" in available_acronyms(retrieval_corpus)
+
+    other_corpus = "The mean of the sample is its average value."
+    assert available_acronyms(other_corpus) == {}
+    assert treat_query("What is a map?", acronyms=available_acronyms(other_corpus)) == ["map"]
+
+
+def test_bm25_does_not_inject_an_expansion_the_corpus_never_uses():
+    """Regression guard for the generality fix.
+
+    With unconditional expansion, "map" added three search terms that all
+    landed in the second chunk, which outranked the chunk the question was
+    actually about.
+    """
+    chunks = [
+        Chunk(text="The map shows the river basin and its tributaries.", source="s", chunk_id=0),
+        Chunk(text="The mean of the sample is the average of its values, to high precision.", source="s", chunk_id=1),
+    ]
+    retriever = BM25Retriever(chunks)
+    assert retriever.acronyms == {}
+    results = retriever.retrieve("What is shown on the map?", top_k=2)
+    assert results and results[0].chunk.chunk_id == 0
+
+
+# ----------------------------------------------------------- document loading
+def test_unreadable_documents_are_reported_not_silently_skipped():
+    """A file that cannot be parsed must be named, not dropped in silence.
+
+    The user's Word document was being ignored because the parser was not
+    installed, while the sidebar still listed the file as part of the corpus.
+    """
+    import tempfile
+
+    from rag.loaders import load_corpus
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "good.md").write_text("Tensile strength of mild steel.", encoding="utf-8")
+        (root / "empty.md").write_text(" " * 5, encoding="utf-8")
+        (root / "broken.docx").write_bytes(b"this is not a docx package")
+
+        failures: list = []
+        documents = load_corpus(root, failures=failures)
+
+        assert [d.metadata["filename"] for d in documents] == ["good.md"]
+        assert {f.filename for f in failures} == {"empty.md", "broken.docx"}
+        assert all(f.reason for f in failures), "every failure needs a reason to show"
+
+
+# -------------------------------------------------------------- topic mining
+def test_phrases_do_not_bridge_dropped_words():
+    assert "rank fusion" in phrases(["reciprocal", "rank", "fusion"])
+    # "of" is a stop word: the two words around it were never adjacent.
+    assert "rank fusion" not in phrases(["rank", "of", "fusion"])
+
+
+def test_topics_describe_each_document_and_prefer_the_users_own():
+    def chunk(text, name, collection, chunk_id):
+        return Chunk(text=text, source=name, chunk_id=chunk_id,
+                     metadata={"filename": name, "collection": collection})
+
+    chunks = [
+        chunk("The laplace transform converts a differential equation. "
+              "A laplace transform table is given in the appendix.",
+              "maths.pdf", "custom", 0),
+        chunk("Reciprocal rank fusion merges two rankings. "
+              "Reciprocal rank fusion needs no score calibration.",
+              "deck.pdf", "course", 1),
+    ]
+    topics = suggest_topics(chunks, limit=4)
+    assert "laplace transform" in topics
+    assert "rank fusion" in topics
+    # The user's own upload is served first, whatever the file names are.
+    assert topics[0] == "laplace transform"
+
+
+def test_topics_on_an_empty_index_are_empty():
+    assert suggest_topics([]) == []
 
 
 # ------------------------------------------------------- corpus file handling

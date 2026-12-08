@@ -23,7 +23,7 @@ import numpy as np
 from .chunking import Chunk
 from .config import RetrievalConfig
 from .embeddings import Embedder
-from .query import tokenize, treat_query
+from .query import available_acronyms, tokenize, treat_query
 from .vectorstore import ScoredChunk, VectorStore
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,10 @@ class BM25Retriever:
         self.chunks = chunks
         self.k1, self.b = k1, b
         self.doc_tokens = [tokenize(c.text) for c in chunks]
+        # Which acronym expansions this corpus actually uses. Computed once
+        # here rather than per query, and it keeps the lexical side honest
+        # when the indexed documents have nothing to do with the course.
+        self.acronyms = available_acronyms(" ".join(c.text for c in chunks))
         self.doc_lengths = np.array([len(t) or 1 for t in self.doc_tokens], dtype=np.float32)
         self.avg_length = float(self.doc_lengths.mean()) if len(chunks) else 1.0
         self.term_frequencies = [Counter(tokens) for tokens in self.doc_tokens]
@@ -84,7 +88,7 @@ class BM25Retriever:
         scores = np.zeros(len(self.chunks), dtype=np.float32)
         # Query treatment (slide 12, component G): drop filler words so one
         # informative term is not outweighed by six common ones.
-        for term in treat_query(query):
+        for term in treat_query(query, acronyms=self.acronyms):
             idf = self.idf.get(term)
             if idf is None:
                 continue

@@ -13,6 +13,7 @@ only, and the user's original wording always reaches the LLM untouched.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 _TOKEN = re.compile(r"[a-zA-Z0-9]+")
 
@@ -38,7 +39,10 @@ STOPWORDS = frozenset(
 )
 
 # Acronyms are single tokens, so a lexical index cannot match them against
-# their expansion. The course deck uses both forms interchangeably.
+# their expansion, and technical writing uses both forms interchangeably.
+# Expansion is conditional on the corpus (see available_acronyms): the app
+# indexes whatever the user uploads, and "map" means "mean average precision"
+# in a retrieval deck and nothing of the kind in a geography handout.
 ACRONYMS = {
     "rag": "retrieval augmented generation",
     "llm": "large language model",
@@ -58,18 +62,48 @@ def tokenize(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
-def treat_query(query: str, remove_stopwords: bool = True, expand_acronyms: bool = True) -> list[str]:
+def available_acronyms(text: str) -> dict[str, str]:
+    """Keep only the acronyms whose expansion really occurs in ``text``.
+
+    Called once per index with the whole corpus. An expansion is accepted
+    only as a phrase, not as scattered words: a maths document contains
+    "mean" and "average" without ever meaning mean average precision, so
+    expanding "map" there would inject three unrelated search terms.
+
+    The phrase test is literal, so a plural or hyphenated variant counts as
+    absent and the acronym is left alone. That is the safe direction: the
+    evaluation gained a question when "GPT" stopped being expanded into three
+    common words, on a corpus that spells the phrase out in the plural.
+    """
+    haystack = " " + " ".join(tokenize(text)) + " "
+    return {
+        acronym: expansion
+        for acronym, expansion in ACRONYMS.items()
+        if f" {expansion} " in haystack
+    }
+
+
+def treat_query(
+    query: str,
+    remove_stopwords: bool = True,
+    expand_acronyms: bool = True,
+    acronyms: Mapping[str, str] | None = None,
+) -> list[str]:
     """Turn a natural-language question into lexical search terms.
+
+    ``acronyms`` defaults to the full table; pass the output of
+    available_acronyms to expand only what the indexed corpus supports.
 
     Falls back to the untreated tokens if the treatment removes everything,
     so a question made entirely of common words still searches for something.
     """
+    table = ACRONYMS if acronyms is None else acronyms
     tokens = tokenize(query)
     treated: list[str] = []
     for token in tokens:
         if remove_stopwords and token in STOPWORDS:
             continue
         treated.append(token)
-        if expand_acronyms and token in ACRONYMS:
-            treated.extend(ACRONYMS[token].split())
+        if expand_acronyms and token in table:
+            treated.extend(table[token].split())
     return treated or tokens

@@ -1,12 +1,16 @@
-# RAG Architecture - Course Revision Assistant
+# RAG Architecture - Ask Your Documents
 
 A Retrieval-Augmented Generation system built for the **Advanced AI** course,
 implementing the three architectures described in the course deck
 *Masterclass: Retrieval-augmented generation*: **Naive RAG**, **Advanced RAG**
 and **Modular RAG**, with quantitative retrieval evaluation.
 
-Ask questions about the course slides and the research papers behind them, and
-get an answer grounded in the documents, with a citation for every passage used.
+Drop in documents on **any subject** - PDF, Word, PowerPoint, Markdown or
+plain text - and ask questions about them. The answer is built only from the
+passages retrieved from those files, and every passage is quoted with the
+document and page it came from. Nothing about the pipeline is specific to one
+corpus: the repository ships the course deck and six research papers so there
+is something to try it on, and both can be removed.
 
 ```
 Question  ->  [query treatment]  ->  [dense + BM25 retrieval]  ->  [re-ranking]  ->  [LLM]  ->  Answer + citations
@@ -16,7 +20,7 @@ Question  ->  [query treatment]  ->  [dense + BM25 retrieval]  ->  [re-ranking] 
 
 ## Why this exists
 
-A language model does not know your documents. Asked about the course deck, it
+A language model does not know your documents. Asked about one, it
 produces the most probable-sounding text, which is not the same as the truth -
 the hallucination problem stated on slide 22 of the deck. RAG fixes this by
 retrieving the relevant passages first and asking the model to answer *only*
@@ -65,7 +69,7 @@ starts is not proof that the page renders.
 |---|---|
 | `data/raw/course/` | The course deck (committed) |
 | `data/raw/public/` | 6 papers behind the deck, fetched by `scripts/download_corpus.py` (not committed) |
-| `data/raw/custom/` | Your own documents |
+| `data/raw/custom/` | Your own documents (not committed) |
 
 Add your own documents from the **Your documents** panel in the app's sidebar,
 or by copying files into `data/raw/custom/` and re-running the ingest step.
@@ -82,6 +86,10 @@ Two details make this work rather than appear to work:
   would otherwise overwrite a project file. Deletion is restricted to that
   same folder, so the course deck and the downloaded papers cannot be removed
   through the UI. Both rules are covered by tests.
+
+The evaluation deliberately **excludes** `data/raw/custom/`: the gold
+questions are about the committed corpus, so a number in the report must not
+depend on which documents happen to be uploaded on the machine that ran it.
 
 The public papers are the primary sources the slides summarise - including the
 survey that defines the Naive / Advanced / Modular taxonomy of slides 13-21 -
@@ -161,6 +169,31 @@ above slides 18-19 - the only slides containing the word "reranker". The
 question's filler words outweighed its one informative term. Removing them
 fixed the ranking. This is component **G, Query Treatment** on slide 12.
 
+**Why acronym expansion is conditional on the corpus.** Query treatment also
+expands acronyms, because a lexical index cannot match `mAP` against *mean
+average precision*. Done unconditionally, that generality breaks: in a maths
+document "map" means a map, and expanding it injected three unrelated search
+terms, which pulled up a passage about means and averages instead of the one
+the question was about. An expansion is now accepted only if the indexed
+corpus actually contains the expanded phrase, checked once per index. The test
+is literal - a plural or a hyphen variant counts as absent - which errs toward
+not expanding, and the evaluation shows that is the right direction to err in.
+
+**Why unreadable documents are reported in the UI.** A file that cannot be
+parsed must not fail silently. A Word document sat in the sidebar, listed as
+part of the corpus, while the parser for `.docx` was not installed - the file
+had never been indexed, and the only trace was a log line. Every parse failure
+is now surfaced in the app with the file name, the reason and what to do about
+it (install a package, or OCR a scanned PDF). Word tables are read as well as
+paragraphs, since an exam paper or a datasheet keeps much of its content there.
+
+**Why the starter chips are mined from the index.** The suggestion chips used
+to be fixed questions about the slide deck, which is wrong for an app whose
+corpus is whatever the user uploads. They are now derived from the index: the
+bigrams that are frequent in one document and rare in the others - tf-idf with
+the document as the unit - one topic per document in turn, the user's own
+uploads first.
+
 **Why de-duplication.** Slide decks are built incrementally, so consecutive
 slides repeat almost verbatim (pages 6-11 and 33-41 of the deck). Indexing all
 of them produces the *"Redundancy and Repetition"* failure listed on slide 16:
@@ -205,15 +238,16 @@ Results are written to `eval/results/report.md` and `eval/results/results.json`.
 
 ### Results
 
-25 questions, top-k = 5, over 621 chunks from the course deck and six papers,
-embedded with MiniLM-L6-v2. Reproduce with `python eval/evaluate.py`.
+25 questions, top-k = 5, over 619 chunks from the course deck and six papers,
+embedded with MiniLM-L6-v2, with `data/raw/custom/` excluded so the run is
+reproducible from a fresh clone. Reproduce with `python eval/evaluate.py`.
 
 | configuration | retrieval | re-rank | Recall@5 | MRR | mAP | Accuracy | latency |
 |---|---|---|---|---|---|---|---|
-| **naive** | dense | no | 0.741 | 0.681 | 0.628 | 0.800 | 28 ms |
-| bm25-only | lexical | no | 0.848 | 0.768 | 0.746 | 0.880 | **3 ms** |
-| hybrid-no-rerank | dense + BM25 | no | 0.789 | 0.740 | 0.707 | 0.840 | 21 ms |
-| **advanced** | dense + BM25 | yes | **0.853** | **0.793** | **0.755** | **0.920** | 3 053 ms |
+| **naive** | dense | no | 0.741 | 0.681 | 0.628 | 0.800 | 22 ms |
+| bm25-only | lexical | no | **0.875** | **0.808** | **0.773** | **0.920** | **2 ms** |
+| hybrid-no-rerank | dense + BM25 | no | 0.789 | 0.760 | 0.718 | 0.840 | 23 ms |
+| **advanced** | dense + BM25 | yes | 0.853 | 0.793 | 0.755 | **0.920** | 2 871 ms |
 
 **Advanced RAG beats Naive RAG on every metric.** Accuracy rises from 0.800 to
 0.920, and mAP - the metric slide 51 singles out as the one that "cares if
@@ -222,21 +256,36 @@ expected result, and it is what slides 16-19 predict.
 
 Three findings that were *not* expected, and that matter more than the headline:
 
-**1. BM25 alone nearly matches the full Advanced pipeline, 1 000x faster.**
-Lexical search reaches Recall 0.848 against Advanced's 0.853, in 3 ms against
-3 053 ms. The honest explanation is that the gold questions reuse the deck's
-own vocabulary - ask "what is a reranker" and the word "reranker" is literally
-on the target slide. Lexical matching is close to optimal under those
-conditions. Dense retrieval earns its cost on paraphrased questions, where no
-word is shared; the gold set under-represents that case, and saying so is more
-useful than claiming a win the numbers do not support.
+**1. BM25 alone *beats* the full Advanced pipeline, and is 1 400x faster.**
+Lexical search reaches Recall 0.875 against Advanced's 0.853, in 2 ms against
+2 871 ms, with the same Accuracy of 0.920. The honest explanation is that the
+gold questions reuse the deck's own vocabulary - ask "what is a reranker" and
+the word "reranker" is literally on the target slide. Lexical matching is close
+to optimal under those conditions. Dense retrieval earns its cost on
+paraphrased questions, where no word is shared; the gold set under-represents
+that case, and saying so is more useful than claiming a win the numbers do not
+support.
+
+Part of that BM25 score was won by *removing* a feature. Making acronym
+expansion conditional on the corpus (see Design decisions) moved BM25 from
+0.848 to 0.875 Recall and from 0.880 to 0.920 Accuracy - one gold question out
+of 25, *"How is GPT trained?"*. The expansion test is deliberately literal:
+the deck writes "Generative Pretrained Transformer**s**" and the table has the
+singular, so the phrase counts as absent and "GPT" is no longer expanded. The
+accident is informative. Expanding that acronym was *harmful*: it added three
+common words to a query whose answer slides say "GPT" literally, and they
+pulled unrelated passages up with them. A conservative test that declines to
+expand is the right failure direction. The dense and Advanced rows did not
+move, since the change only touches the lexical side - which is also why
+measuring each configuration separately is worth the runtime.
 
 **2. Hybrid retrieval without re-ranking is *worse* than BM25 alone**
-(0.789 vs 0.848). Fusing a weaker dense ranking into a strong lexical one
-dilutes it. Re-ranking is what makes fusion pay off: it recovers the loss and
-goes past it (0.853). So the two Advanced RAG components are not independent
-improvements that stack - the reranker is what rescues the fusion. Measuring
-them separately is the only way to see this.
+(0.789 vs 0.875). Fusing a weaker dense ranking into a strong lexical one
+dilutes it. Re-ranking then recovers most of what fusion lost (0.789 -> 0.853)
+without reaching the lexical baseline. So the two Advanced RAG components are
+not independent improvements that stack: the reranker is repairing damage the
+fusion caused, which is a different claim from the one slides 16-19 suggest,
+and only measuring them separately shows it.
 
 **3. Naive RAG fails by retrieving the table of contents.** The questions it
 misses completely - problems with Naive RAG (p.16), vector databases (p.14),
@@ -247,12 +296,14 @@ cannot represent a list of unrelated topics. BM25 is immune, because an index
 slide contains each term only once, and the cross-encoder rejects these pages
 on sight.
 
-**What this means for the architecture.** The cross-encoder's ~3 s per query
-on CPU buys +1.5 points of Recall over BM25 alone - a poor trade for an
-interactive app. A defensible production configuration would run BM25 and dense
-search, re-rank only when the top scores are close, and keep the cross-encoder
-off the hot path. The system supports exactly this: the sidebar switches
-re-ranking off, and `--configs` measures the consequence.
+**What this means for the architecture.** On this corpus and this gold set the
+cross-encoder's ~2.9 s per query on CPU lands 2 points of Recall *below* free
+lexical search. That is not an argument against Advanced RAG - it is an
+argument against adopting it without measuring. A defensible production
+configuration here would serve BM25 first, add dense retrieval for paraphrased
+questions, and re-rank only when the top candidates score close together,
+keeping the cross-encoder off the hot path. The system supports exactly this:
+the sidebar switches re-ranking off, and `--configs` measures the consequence.
 
 ---
 
@@ -288,6 +339,7 @@ advanced-ai-hw/
 │   ├── embeddings.py       MiniLM-L6-v2 + hashing fallback
 │   ├── vectorstore.py      NumPy / Chroma backends
 │   ├── query.py            query treatment (slide 12)
+│   ├── topics.py           starter chips mined from the index
 │   ├── retriever.py        dense / BM25 / hybrid
 │   ├── reranker.py         cross-encoder / lexical
 │   ├── generator.py        Ollama / OpenAI / extractive
@@ -299,7 +351,9 @@ advanced-ai-hw/
 │   ├── download_corpus.py  fetch the public papers
 │   ├── ingest.py           build the index
 │   └── ask.py              command-line querying
-├── tests/test_rag.py       unit tests
+├── tests/
+│   ├── test_rag.py         unit tests
+│   └── test_app_smoke.py   renders the app and asks a question
 └── data/raw/               course / public / custom corpora
 ```
 
@@ -316,7 +370,8 @@ advanced-ai-hw/
   the point of keeping the modules separate - at the cost of a larger download
   and slightly weaker English results.
 - **Scanned PDFs are skipped.** A PDF with no text layer needs OCR, which is
-  not implemented; the loader warns and moves on.
+  not implemented. The file is named in the app as unreadable rather than
+  passed over in silence, so it is clear that no answer can come from it.
 - **Exact nearest-neighbour search.** Fine for thousands of chunks, not for
   millions. An approximate index (HNSW, FAISS) would be needed at that scale -
   the Chroma backend is a step in that direction.
