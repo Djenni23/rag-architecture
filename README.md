@@ -307,6 +307,14 @@ advanced-ai-hw/
 
 ## Limitations
 
+- **English only.** MiniLM-L6-v2 and the ms-marco cross-encoder are both
+  trained on English. A document in another language is indexed without any
+  error and then retrieved badly: dense search barely works, and the stop-word
+  list in `query.py` is English. Only BM25 still functions, because it matches
+  literal tokens. Swapping in `paraphrase-multilingual-MiniLM-L12-v2` and
+  `mmarco-mMiniLMv2-L12` would fix it - one line each in `config.py`, which is
+  the point of keeping the modules separate - at the cost of a larger download
+  and slightly weaker English results.
 - **Scanned PDFs are skipped.** A PDF with no text layer needs OCR, which is
   not implemented; the loader warns and moves on.
 - **Exact nearest-neighbour search.** Fine for thousands of chunks, not for

@@ -144,7 +144,7 @@ def document_manager() -> None:
         "Add documents",
         type=UPLOAD_TYPES,
         accept_multiple_files=True,
-        help="PDF, TXT, MD, DOCX or PPTX. Scanned PDFs without a text layer cannot be read.",
+        help="PDF, TXT, MD, DOCX or PPTX, in English. The embedding and re-ranking models are English-only, so documents in another language are indexed but retrieved poorly. Scanned PDFs without a text layer cannot be read at all.",
         key="uploader",
     )
     if uploads:
