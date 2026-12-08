@@ -56,4 +56,13 @@ page = st.navigation(
     position="top",
 )
 
+# Re-asserted after st.navigation: navigation sets the browser tab from the
+# current page, so without this the tab reads "Assistant" or "Privacy" and
+# the favicon changes as you move between them. The last call wins, so the
+# tab keeps the name of the application and one icon throughout.
+st.set_page_config(
+    page_title="Ask your documents",
+    page_icon=":material/quick_reference_all:",
+)
+
 page.run()
