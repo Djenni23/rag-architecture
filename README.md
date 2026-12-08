@@ -1,5 +1,9 @@
 # RAG Architecture - Ask Your Documents
 
+**Try it: [ask-your-documents.streamlit.app](https://ask-your-documents.streamlit.app)**
+- the deployed copy, read-only over the course deck. It sleeps after a few
+quiet days, so the first visit may take a minute to wake it.
+
 A Retrieval-Augmented Generation system built for the **Advanced AI** course,
 implementing the three architectures described in the course deck
 *Masterclass: Retrieval-augmented generation*: **Naive RAG**, **Advanced RAG**
@@ -376,7 +380,8 @@ advanced-ai-hw/
 
 ## Running it publicly
 
-Hosted on Streamlit Community Cloud: entry point `app.py`, dependencies in
+Live at **[ask-your-documents.streamlit.app](https://ask-your-documents.streamlit.app)**,
+on Streamlit Community Cloud: entry point `app.py`, dependencies in
 `requirements.txt`, deployed from this repository with no build step.
 
 Streamlit needs a process that stays up - the session lives in the
