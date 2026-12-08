@@ -47,8 +47,15 @@ Other entry points:
 python scripts/ingest.py                       # build and save the vector index
 python scripts/ask.py "What is a reranker?"    # command line
 python eval/evaluate.py                        # retrieval metrics (slide 51)
-python tests/test_rag.py                       # unit tests
+python tests/test_rag.py                       # unit tests (fast, offline)
+RAG_EMBEDDING_BACKEND=hashing python tests/test_app_smoke.py   # renders the app headlessly
 ```
+
+Both files also run under `pytest`. The unit tests cover chunking, page-aligned
+citations, de-duplication, embedding normalisation, BM25 ranking, query
+treatment and each evaluation metric against hand-checked rankings. The smoke
+test executes the Streamlit script through `AppTest`, because a server that
+starts is not proof that the page renders.
 
 ---
 
@@ -180,7 +187,56 @@ python eval/evaluate.py --top-k 3 --configs naive,advanced
 
 Results are written to `eval/results/report.md` and `eval/results/results.json`.
 
-<!-- RESULTS -->
+### Results
+
+25 questions, top-k = 5, over 621 chunks from the course deck and six papers,
+embedded with MiniLM-L6-v2. Reproduce with `python eval/evaluate.py`.
+
+| configuration | retrieval | re-rank | Recall@5 | MRR | mAP | Accuracy | latency |
+|---|---|---|---|---|---|---|---|
+| **naive** | dense | no | 0.741 | 0.681 | 0.628 | 0.800 | 28 ms |
+| bm25-only | lexical | no | 0.848 | 0.768 | 0.746 | 0.880 | **3 ms** |
+| hybrid-no-rerank | dense + BM25 | no | 0.789 | 0.740 | 0.707 | 0.840 | 32 ms |
+| **advanced** | dense + BM25 | yes | **0.853** | **0.793** | **0.755** | **0.920** | 3 779 ms |
+
+**Advanced RAG beats Naive RAG on every metric.** Accuracy rises from 0.800 to
+0.920, and mAP - the metric slide 51 singles out as the one that "cares if
+incorrect documents appear" - improves most, from 0.628 to 0.755. That is the
+expected result, and it is what slides 16-19 predict.
+
+Three findings that were *not* expected, and that matter more than the headline:
+
+**1. BM25 alone nearly matches the full Advanced pipeline, 1 000x faster.**
+Lexical search reaches Recall 0.848 against Advanced's 0.853, in 3 ms against
+3 779 ms. The honest explanation is that the gold questions reuse the deck's
+own vocabulary - ask "what is a reranker" and the word "reranker" is literally
+on the target slide. Lexical matching is close to optimal under those
+conditions. Dense retrieval earns its cost on paraphrased questions, where no
+word is shared; the gold set under-represents that case, and saying so is more
+useful than claiming a win the numbers do not support.
+
+**2. Hybrid retrieval without re-ranking is *worse* than BM25 alone**
+(0.789 vs 0.848). Fusing a weaker dense ranking into a strong lexical one
+dilutes it. Re-ranking is what makes fusion pay off: it recovers the loss and
+goes past it (0.853). So the two Advanced RAG components are not independent
+improvements that stack - the reranker is what rescues the fusion. Measuring
+them separately is the only way to see this.
+
+**3. Naive RAG fails by retrieving the table of contents.** The questions it
+misses completely - problems with Naive RAG (p.16), vector databases (p.14),
+hallucination (p.22) - all return pages 1, 2 and 4 instead. Page 2 is the
+deck's *Index* slide: it names every topic in the course, so its embedding sits
+close to every possible question while answering none of them. A single vector
+cannot represent a list of unrelated topics. BM25 is immune, because an index
+slide contains each term only once, and the cross-encoder rejects these pages
+on sight.
+
+**What this means for the architecture.** The cross-encoder's 3.8 s per query
+on CPU buys +1.5 points of Recall over BM25 alone - a poor trade for an
+interactive app. A defensible production configuration would run BM25 and dense
+search, re-rank only when the top scores are close, and keep the cross-encoder
+off the hot path. The system supports exactly this: the sidebar switches
+re-ranking off, and `--configs` measures the consequence.
 
 ---
 

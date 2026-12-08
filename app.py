@@ -9,6 +9,7 @@ Run:  streamlit run app.py
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -87,8 +88,13 @@ def sidebar() -> dict:
     overlap = st.sidebar.slider("Overlap (characters)", 0, 400, 120, step=20)
 
     st.sidebar.subheader("Models")
+    # RAG_EMBEDDING_BACKEND lets tests and CI pick the cheap backend without
+    # editing the app; the dropdown would otherwise always override it.
+    options = ["auto", "sentence-transformers", "hashing"]
+    preferred = os.getenv("RAG_EMBEDDING_BACKEND", "auto")
     embedding = st.sidebar.selectbox(
-        "Embeddings", ["auto", "sentence-transformers", "hashing"],
+        "Embeddings", options,
+        index=options.index(preferred) if preferred in options else 0,
         help="auto = MiniLM-L6-v2 (slide 14) if installed, else the hashing fallback",
     )
     generation = st.sidebar.selectbox(

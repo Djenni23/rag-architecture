@@ -30,8 +30,9 @@ class EmbeddingConfig:
     """Step 2: text -> high-dimensional vectors."""
 
     # MiniLM-L6-v2 is the embedding model named on slide 14.
-    model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
-    backend: str = "auto"  # auto | sentence-transformers | hashing
+    model_name: str = os.getenv("RAG_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+    # Overridable so tests and CI can skip the model download.
+    backend: str = os.getenv("RAG_EMBEDDING_BACKEND", "auto")  # auto | sentence-transformers | hashing
     batch_size: int = 32
     normalize: bool = True
 

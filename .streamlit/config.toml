@@ -1,0 +1,8 @@
+# Keep the demo on this machine: Streamlit otherwise binds to every
+# interface and prints a public URL.
+[server]
+address = "localhost"
+headless = true
+
+[browser]
+gatherUsageStats = false
