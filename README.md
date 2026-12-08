@@ -380,6 +380,43 @@ advanced-ai-hw/
 
 ---
 
+## Refusing to answer
+
+A retrieval system always has a best passage, including for a question its
+documents cannot answer. Quoting that passage is how a grounded system
+starts inventing: nothing in the answer is made up, and the answer is still
+wrong.
+
+So the pipeline declines when the cross-encoder scores its best passage
+below `rerank.min_score`. Only the cross-encoder can be asked this. It is
+trained on pairs labelled relevant or not and its output is a logit about
+exactly that, whereas a cosine similarity or a BM25 score has no zero - the
+top result of any query scores well by being the top result. Naive RAG
+therefore has no floor, which is a property of the architecture rather than
+an omission.
+
+The threshold was measured, not chosen. Top score of the best passage,
+advanced pipeline, 619 chunks:
+
+| Questions | Best-passage score |
+|---|---|
+| The 25 evaluation questions, all answerable | -7.86 to +8.27 |
+| Questions unrelated to the corpus (cooking, geography, a lease) | -11.23 to -10.97 |
+
+`-9.5` sits in that gap. No gold question is refused and every unrelated
+question is.
+
+**What it does not catch**, and this matters more than what it does: a
+question *about the right subject* that the documents happen not to answer.
+Asked for the stages of mathematical modeling, this corpus scores -5.28 -
+above the floor, and in the same range as a real question the deck answers
+badly. The two populations overlap, so no threshold separates them. Telling
+those apart needs a reader that can say "this passage is on topic but does
+not answer the question", which is a language model's job and not a
+re-ranker's.
+
+---
+
 ## Running it publicly
 
 Live at **[ask-your-documents.streamlit.app](https://ask-your-documents.streamlit.app)**,

@@ -55,6 +55,16 @@ class RerankConfig:
     enabled: bool = True
     backend: str = "auto"  # auto | cross-encoder | lexical
     model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # Below this score the pipeline refuses to answer. The cross-encoder is
+    # trained on relevant/irrelevant pairs and its output is a logit about
+    # that question, so the number means something; see pipeline.grounded.
+    #
+    # Measured, not guessed: over the 25 evaluation questions the lowest
+    # top score is -7.86, and questions with nothing to do with the corpus
+    # land near -11.1. -9.5 sits in that gap. It is the widest margin
+    # available and it is not a clean separation - see the README on what
+    # this does not catch.
+    min_score: float = -9.5
 
 
 @dataclass

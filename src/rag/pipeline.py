@@ -39,6 +39,9 @@ class RAGAnswer:
     candidates: list[ScoredChunk] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
     components: dict[str, str] = field(default_factory=dict)
+    # False when the pipeline declined to answer. The passages are still
+    # attached: they are what it looked at, not what it is claiming.
+    grounded: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +50,7 @@ class RAGAnswer:
             "sources": [s.to_dict() for s in self.sources],
             "timings_ms": {k: round(v * 1000, 1) for k, v in self.timings.items()},
             "components": self.components,
+            "grounded": self.grounded,
         }
 
 
@@ -193,6 +197,19 @@ class RAGPipeline:
                 components=self.describe(),
             )
 
+        if not self.grounded(sources):
+            return RAGAnswer(
+                query=query,
+                answer=(
+                    "Nothing in the indexed documents answers this question. "
+                    "The closest passages are below, but the re-ranker scored "
+                    "them as unrelated to what was asked, so quoting them as "
+                    "an answer would be inventing one."
+                ),
+                sources=sources, candidates=candidates, timings=timings,
+                components=self.describe(), grounded=False,
+            )
+
         started = time.perf_counter()
         try:
             assert self.generator is not None  # guaranteed by _require_index above
@@ -206,6 +223,27 @@ class RAGPipeline:
             query=query, answer=text, sources=sources, candidates=candidates,
             timings=timings, components=self.describe(),
         )
+
+    def grounded(self, sources: list[ScoredChunk]) -> bool:
+        """Whether the retrieved passages are worth answering from.
+
+        Only the cross-encoder can be asked this. It is trained on pairs
+        labelled relevant or not, and its output is a logit about exactly
+        that, so a threshold on it means something. A cosine similarity or
+        a BM25 score has no such zero: the top result of any query scores
+        well simply by being the top result, which is why a system without
+        this stage will always produce an answer, however unrelated.
+
+        So the floor applies where there is a calibrated scale, and the
+        other configurations answer as before. That gap is a property of
+        the architectures, not an oversight.
+        """
+        if not sources:
+            return False
+        top = sources[0]
+        if top.stage != "cross-encoder":
+            return True
+        return top.score >= self.config.rerank.min_score
 
     # ------------------------------------------------------------------ helpers
     def describe(self) -> dict[str, str]:

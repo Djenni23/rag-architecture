@@ -252,6 +252,33 @@ def test_one_visitors_documents_do_not_reach_anothers_index():
         assert "landlord" not in text
 
 
+def test_the_pipeline_declines_when_the_cross_encoder_says_nothing_matches():
+    """An answer stitched from unrelated passages is worse than a refusal.
+
+    The threshold applies only where the score means something. A
+    cross-encoder is trained on relevant/irrelevant pairs; a cosine
+    similarity has no zero, and its best match is just its best match.
+    """
+    from rag.chunking import Chunk
+    from rag.config import RAGConfig
+    from rag.pipeline import RAGPipeline
+    from rag.vectorstore import ScoredChunk
+
+    config = RAGConfig.advanced()
+    config.rerank.min_score = -9.5
+    pipeline = RAGPipeline(config, label="advanced")
+
+    def scored(value: float, stage: str) -> list[ScoredChunk]:
+        chunk = Chunk(chunk_id="c1", text="Anything at all.", source="x.md", metadata={})
+        return [ScoredChunk(chunk, value, stage)]
+
+    assert pipeline.grounded(scored(-7.9, "cross-encoder")), "refused a real answer"
+    assert not pipeline.grounded(scored(-11.1, "cross-encoder")), "answered nonsense"
+    assert not pipeline.grounded([]), "answered with no passages at all"
+    # No calibrated scale: naive RAG answers, and the README says why.
+    assert pipeline.grounded(scored(-11.1, "dense"))
+
+
 # -------------------------------------------------------------- topic mining
 def test_phrases_do_not_bridge_dropped_words():
     assert "rank fusion" in phrases(["reciprocal", "rank", "fusion"])

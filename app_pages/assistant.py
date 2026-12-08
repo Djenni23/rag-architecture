@@ -137,6 +137,12 @@ def documents_panel() -> str:
                 "embedding and re-ranking models are English-only, so a "
                 "document in another language is indexed but retrieved "
                 "poorly. A scanned PDF with no text layer cannot be read."
+                + (
+                    " On this shared demo your documents belong to your "
+                    "browser session: no other visitor can see or remove "
+                    "them, and they are discarded when the app restarts."
+                    if PUBLIC_DEMO else ""
+                )
             ),
             key="uploader",
         )
@@ -162,23 +168,12 @@ def documents_panel() -> str:
             st.sidebar.success(f"Added {', '.join(added)}. Re-indexing...")
 
     documents = corpus.list_documents(target)
-    if PUBLIC_DEMO:
-        st.sidebar.caption(
-            "Your documents are yours alone: they belong to this browser "
-            "session, no other visitor can see or remove them, and they are "
-            "gone when the app restarts. Run it yourself to keep them."
-            if documents else
-            "Add your own documents, on any subject - they stay private to "
-            "this session. The course slide deck is indexed meanwhile, so "
-            "there is something to ask about."
-        )
     if not documents:
-        if not PUBLIC_DEMO:
-            st.sidebar.caption(
-                "Nothing of yours yet. The documents that ship with the "
-                "repository are indexed meanwhile, so there is something to "
-                "ask about."
-            )
+        # No explanatory paragraph here. The sidebar is a set of controls,
+        # and an empty one explains itself; what a visitor needs to know
+        # about a shared deployment is on the uploader's tooltip and the
+        # Privacy page, not in standing text above the thing they came to
+        # use.
         return ""
 
     for path in documents:
@@ -343,7 +338,14 @@ def count_of(number: int, noun: str) -> str:
 
 def render_reply(message: dict[str, Any]) -> None:
     """Draw one assistant reply from stored data, history included."""
-    st.markdown(message["content"])
+    # A refusal is not an answer and must not be dressed as one: it is the
+    # one reply whose passages are shown as what was looked at rather than
+    # as what is being claimed.
+    declined = message.get("grounded") is False
+    if declined:
+        st.warning(message["content"], icon=":material/search_off:")
+    else:
+        st.markdown(message["content"])
     if message.get("note"):
         st.caption(message["note"])
 
@@ -363,7 +365,8 @@ def render_reply(message: dict[str, Any]) -> None:
             else:
                 st.info("Same passages, reordered only.")
 
-    with st.expander(f"Sources ({len(sources)})"):
+    label = "Closest passages" if declined else "Sources"
+    with st.expander(f"{label} ({len(sources)})"):
         for rank, source in enumerate(sources, start=1):
             st.markdown(f"**[{rank}] {source['citation']}** — score {source['score']:.3f} ({source['stage']})")
             st.text(source["text"])
@@ -390,6 +393,7 @@ def build_message(pipeline: RAGPipeline, question: str) -> dict[str, Any]:
         "role": "assistant",
         "content": answer.answer,
         "sources": sources,
+        "grounded": answer.grounded,
         "timings": {name: value * 1000 for name, value in answer.timings.items()},
     }
 
