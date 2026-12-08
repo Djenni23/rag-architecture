@@ -376,28 +376,39 @@ advanced-ai-hw/
 
 ## Running it publicly
 
-The repository deploys to Streamlit Community Cloud as is: entry point
-`app.py`, Python dependencies in `requirements.txt`. One setting matters.
+The app is hosted on Hugging Face Spaces. A Space is a container that stays
+up, which is what Streamlit needs: the session lives in the server's memory
+and talks to the browser over an open connection. Platforms built around
+request-and-die functions cannot hold that, whatever their size limits.
 
-```toml
-# Advanced settings -> Secrets
-RAG_PUBLIC_DEMO = "1"
+The `space` branch is what the Space runs. It is `main` plus one commit
+replacing `README.md` with the Space's own front matter and description -
+the page visitors land on, which is a different audience from this file.
+To publish a change:
+
+```bash
+git checkout space && git merge main && git push space space:main
+git checkout main
 ```
 
-This puts the app in read-only mode: the corpus is the committed slide
-deck, and **uploading is switched off**. One container serves every
-visitor of a hosted instance and they share its filesystem, so a document
-uploaded there would be readable - and deletable - by whoever opens the
-page next. The Privacy page detects the switch and describes the hosted
-case rather than the local one.
+Two things make a hosted instance behave differently from a laptop.
 
-`requirements.txt` asks for CPU-only PyTorch wheels through an extra
-index. The default Linux wheel on PyPI bundles CUDA and runs to several
-gigabytes, which free hosting will not install; nothing here needs a GPU.
-If the deployment still runs out of memory, removing
-`sentence-transformers` is a working fallback rather than a failure: the
-app degrades to the hashing embedder and the lexical reranker, which is
-exactly what the evaluation measures the cost of.
+**It is read-only.** One container serves every visitor and they share its
+filesystem, so a document uploaded there would be readable - and deletable -
+by whoever opens the page next. Uploading is therefore switched off and the
+corpus is the committed slide deck. `deployment.py` detects this from the
+`SPACE_ID` variable that Hugging Face sets, rather than from a switch
+someone has to remember; `RAG_PUBLIC_DEMO = "1"` forces the same mode on a
+host that announces itself less clearly. The Privacy page branches on it and
+describes the hosted case.
+
+**PyTorch comes from the CPU index.** The default Linux wheel on PyPI
+bundles CUDA and runs to several gigabytes. Nothing here needs a GPU.
+
+If a host runs out of memory anyway, dropping `sentence-transformers` is a
+working fallback rather than a failure: the app degrades to the hashing
+embedder and the lexical reranker, which is exactly what the evaluation
+measures the cost of.
 
 ---
 

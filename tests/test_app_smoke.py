@@ -135,6 +135,26 @@ def test_the_public_demo_does_not_offer_uploading() -> None:
         importlib.reload(deployment)
 
 
+def test_a_hosted_space_is_read_only_without_being_told() -> None:
+    """Forgetting a variable must not be what decides this.
+
+    If the switch were the only way in, a deployment that missed it would
+    quietly let strangers write to - and delete from - a shared disk.
+    """
+    import importlib
+
+    import deployment
+
+    os.environ["SPACE_ID"] = "someone/ask-your-documents"
+    try:
+        importlib.reload(deployment)
+        assert deployment.PUBLIC_DEMO, "a Space was treated as a private laptop"
+    finally:
+        del os.environ["SPACE_ID"]
+        importlib.reload(deployment)
+        assert not deployment.PUBLIC_DEMO, "read-only mode leaked into local use"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, test in sorted(
