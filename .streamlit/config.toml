@@ -7,6 +7,11 @@ headless = true
 [browser]
 gatherUsageStats = false
 
+# Hide the "Deploy" button and the developer menu: this is an app to use,
+# not a page advertising the platform it was built with.
+[client]
+toolbarMode = "minimal"
+
 # Theme: a paper-toned editorial look, light and dark, for what is in the end
 # a reading surface. Fonts come from Google Fonts and fall back to the system
 # stack offline.
@@ -27,8 +32,8 @@ headingFontSizes = ["34px", "22px", "17px", "15px", "14px", "12px"]
 headingFontWeights = [600, 600, 600, 600, 600, 600]
 metricValueFontSize = "1.85rem"
 metricValueFontWeight = 600
-baseRadius = "large"
-buttonRadius = "full"
+baseRadius = "small"
+buttonRadius = "small"   # square-ish, not capsules
 showWidgetBorder = true
 showSidebarBorder = false
 linkUnderline = false

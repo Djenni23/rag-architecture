@@ -90,6 +90,21 @@ def test_a_user_document_is_indexed_and_listed() -> None:
         marker.unlink(missing_ok=True)
 
 
+def test_the_privacy_and_terms_pages_render() -> None:
+    """They are part of the app, so they are part of the smoke test."""
+    from streamlit.testing.v1 import AppTest
+
+    for path, heading in (
+        ("app_pages/privacy.py", "Privacy"),
+        ("app_pages/terms.py", "Terms of use"),
+    ):
+        app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=600)
+        app.run()
+        app.switch_page(path).run()
+        assert not app.exception, f"{path} raised: {[str(e) for e in app.exception]}"
+        assert any(heading in t.value for t in app.title), f"{path} has no heading"
+
+
 if __name__ == "__main__":
     failures = 0
     for name, test in sorted(

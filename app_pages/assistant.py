@@ -1,0 +1,420 @@
+"""The assistant itself: ask a question, get an answer built from the corpus.
+
+The sidebar exposes every module of the pipeline, so the three architectures
+of slide 13 can be switched at runtime and compared. Each answer carries the
+passages it was built from, their scores, and what re-ranking changed - the
+point slides 17-19 make.
+
+Reached through app.py; not run directly.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import uuid
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import streamlit as st
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from rag import corpus  # noqa: E402
+from rag.config import RAGConfig  # noqa: E402
+from rag.loaders import SUPPORTED_SUFFIXES  # noqa: E402
+from rag.pipeline import RAGPipeline  # noqa: E402
+from rag.topics import suggest_topics  # noqa: E402
+
+CUSTOM_DIR = PROJECT_ROOT / "data" / "raw" / "custom"
+CORPUS_DIR = PROJECT_ROOT / "data" / "raw"
+UPLOAD_TYPES = sorted(suffix.lstrip(".") for suffix in SUPPORTED_SUFFIXES)
+
+ARCHITECTURES = {
+    "Advanced RAG (slides 16-19)": "advanced",
+    "Naive RAG (slides 14-15)": "naive",
+    "Modular RAG - custom (slide 20)": "modular",
+}
+
+COLLECTION_LABELS = {
+    "course": "Slide deck",
+    "public": "Research papers",
+    "custom": "Your documents",
+}
+
+
+# max_entries bounds the cache: each distinct configuration holds a full set
+# of embeddings in memory, and every corpus change creates a new entry.
+@st.cache_resource(show_spinner=False, max_entries=3)
+def load_pipeline(
+    architecture: str, retrieval_mode: str, rerank: bool, top_k: int, candidate_k: int,
+    chunk_size: int, overlap: int, strategy: str, generation: str, embedding: str,
+    corpus: str, exclude: str,
+) -> RAGPipeline:
+    """Build and index a pipeline. Cached per configuration and corpus state.
+
+    ``corpus`` is the corpus fingerprint. It is not read inside the function:
+    it is here so that changing the documents produces a different cache key.
+    ``exclude`` is a comma-separated list of corpus folders to leave out - a
+    string rather than a tuple because cache keys have to be hashable and
+    stable.
+    """
+    config = {"naive": RAGConfig.naive, "advanced": RAGConfig.advanced}.get(architecture, RAGConfig)()
+    config.retrieval.mode = retrieval_mode
+    config.retrieval.top_k = top_k
+    config.retrieval.candidate_k = candidate_k
+    config.rerank.enabled = rerank
+    config.chunking.chunk_size = chunk_size
+    config.chunking.chunk_overlap = overlap
+    config.chunking.strategy = strategy
+    config.generation.backend = generation
+    config.embedding.backend = embedding
+    return RAGPipeline(config, label=architecture).index(
+        persist=False,
+        exclude_collections=tuple(name for name in exclude.split(",") if name),
+    )
+
+
+def documents_panel() -> str:
+    """Documents, and what is allowed to answer.
+
+    First in the sidebar because this is the part the user operates. It
+    returns the corpus folders to exclude from indexing.
+    """
+    st.sidebar.header("Documents", icon=":material/folder_open:")
+
+    uploads = st.sidebar.file_uploader(
+        "Add documents",
+        type=UPLOAD_TYPES,
+        accept_multiple_files=True,
+        label_visibility="collapsed",
+        help=(
+            "Any subject: PDF, TXT, MD, DOCX or PPTX. The text is read in "
+            "full, split into passages and indexed, so it can be questioned "
+            "straight away. In English, though - the embedding and "
+            "re-ranking models are English-only, so a document in another "
+            "language is indexed but retrieved poorly. A scanned PDF with no "
+            "text layer cannot be read at all."
+        ),
+        key="uploader",
+    )
+    if uploads:
+        added: list[str] = []
+        for upload in uploads:
+            destination, written = corpus.save_upload(
+                upload.name, upload.getvalue(), CUSTOM_DIR
+            )
+            if destination is None:
+                st.sidebar.warning(f"Skipped {upload.name}: unsupported or unsafe name.")
+            elif written:
+                added.append(destination.name)
+        if added:
+            st.sidebar.success(f"Added {', '.join(added)}. Re-indexing...")
+
+    documents = corpus.list_documents(CUSTOM_DIR)
+    if not documents:
+        st.sidebar.caption(
+            "Nothing of yours yet. The sample corpus that ships with the "
+            "repository - a slide deck and six research papers - is indexed "
+            "meanwhile, so there is something to ask about."
+        )
+        return ""
+
+    for path in documents:
+        with st.sidebar.container(horizontal=True, vertical_alignment="center"):
+            st.caption(f"{path.name} · {path.stat().st_size / 1024:.0f} KB")
+            with st.popover("", icon=":material/delete:"):
+                st.write(f"Remove **{path.name}** from the corpus?")
+                st.caption("This deletes the copy stored in data/raw/custom/.")
+                if st.button("Delete", key=f"delete_{path.name}", type="primary"):
+                    if corpus.delete_document(path, CUSTOM_DIR):
+                        st.rerun()
+                    else:
+                        st.error(f"Could not delete {path.name}.")
+
+    # Offered only once there are documents of the user's own: on a fresh
+    # clone the shipped corpus is all there is, and a control whose only
+    # effect would be to empty the index is a trap.
+    choice = st.sidebar.segmented_control(
+        "Answer from",
+        ["My documents", "Everything"],
+        default="My documents",
+        required=True,
+        help=(
+            "The shipped slide deck and research papers are useful for a demo "
+            "and noise when you are working on your own material. Excluded "
+            "documents are never indexed, so nothing in them can reach an "
+            "answer."
+        ),
+    )
+    return "course,public" if choice == "My documents" else ""
+
+
+def sidebar() -> dict[str, Any]:
+    """Pipeline controls. Changing any of them re-indexes the corpus.
+
+    Every module is swappable - the Modular RAG property of slide 20 - but a
+    wall of sliders is a poor first impression, so only the architecture is
+    on screen and the modules sit behind collapsed sections.
+    """
+    st.sidebar.header("Pipeline", icon=":material/account_tree:")
+    label = st.sidebar.selectbox("Architecture", list(ARCHITECTURES))
+    architecture = ARCHITECTURES[label]
+    preset = architecture in {"naive", "advanced"}
+
+    with st.sidebar.expander("Retrieval", icon=":material/search:"):
+        if preset:
+            retrieval_mode = "dense" if architecture == "naive" else "hybrid"
+            rerank = architecture == "advanced"
+            st.caption(
+                f"This preset fixes retrieval to `{retrieval_mode}` and "
+                f"re-ranking **{'on' if rerank else 'off'}**. "
+                "Pick *Modular* to change them."
+            )
+        else:
+            retrieval_mode = st.segmented_control(
+                "Search", ["hybrid", "dense", "bm25"], default="hybrid", required=True
+            )
+            rerank = st.toggle("Re-ranking (slides 17-19)", value=True)
+        top_k = st.slider("Passages used to answer", 1, 10, 5)
+        candidate_k = st.slider("Candidates before re-ranking", top_k, 50, max(20, top_k))
+
+    with st.sidebar.expander("Chunking", icon=":material/content_cut:"):
+        strategy = st.selectbox("Strategy", ["recursive", "sentence", "fixed"])
+        chunk_size = st.slider("Chunk size (characters)", 200, 2000, 800, step=100)
+        overlap = st.slider("Overlap (characters)", 0, 400, 120, step=20)
+
+    with st.sidebar.expander("Models", icon=":material/network_node:"):
+        options = ["auto", "sentence-transformers", "hashing"]
+        preferred = os.getenv("RAG_EMBEDDING_BACKEND", "auto")
+        embedding = st.selectbox(
+            "Embeddings", options,
+            index=options.index(preferred) if preferred in options else 0,
+            help="auto = MiniLM-L6-v2 (slide 14) if installed, else the hashing fallback",
+        )
+        generation = st.selectbox(
+            "Generation", ["auto", "ollama", "openai", "extractive"],
+            help="auto picks the first backend available: Ollama, then OpenAI, then extractive",
+        )
+        st.caption(
+            "Changing a setting rebuilds the index, which takes a couple of "
+            "minutes the first time for each combination."
+        )
+
+    st.sidebar.caption("Every module is swappable - the Modular RAG property of slide 20.")
+    return {
+        "architecture": architecture, "retrieval_mode": retrieval_mode, "rerank": rerank,
+        "top_k": top_k, "candidate_k": candidate_k, "chunk_size": chunk_size,
+        "overlap": overlap, "strategy": strategy, "generation": generation,
+        "embedding": embedding,
+    }
+
+
+def unreadable_documents(pipeline: RAGPipeline) -> None:
+    """Name the files that were found but could not be read.
+
+    Silence here is the worst outcome: the document sits in the sidebar, the
+    user assumes their question is being answered from it, and it was never
+    in the index at all.
+
+    Read defensively: ``st.cache_resource`` hands back the pipeline object
+    built on the first run, and editing this file does not rebuild it. A
+    pipeline cached before this attribute existed would otherwise crash the
+    page on every rerun until the server is restarted.
+    """
+    failures = getattr(pipeline, "load_failures", [])
+    if not failures:
+        return
+    with st.container(border=True):
+        st.warning(
+            f"{len(failures)} document(s) could not be read, so "
+            "nothing in them can be used in an answer:",
+            icon=":material/report:",
+        )
+        for failure in failures:
+            st.markdown(f"**{failure.filename}** - {failure.reason}")
+            if failure.hint:
+                st.caption(failure.hint)
+
+
+def corpus_summary(pipeline: RAGPipeline) -> None:
+    """What is actually indexed, grouped by corpus folder."""
+    per_collection: Counter[str] = Counter()
+    per_file: Counter[str] = Counter()
+    for chunk in pipeline.chunks:
+        per_collection[chunk.metadata.get("collection", "root")] += 1
+        per_file[chunk.metadata.get("filename", chunk.source)] += 1
+
+    components = pipeline.describe()
+    summary = " · ".join(
+        f"{COLLECTION_LABELS.get(name, name)}: {count}"
+        for name, count in sorted(per_collection.items())
+    )
+    with st.expander(
+        f"{len(per_file)} documents, {components['chunks_indexed']} chunks "
+        f"· retriever: {components['retriever']} · reranker: {components['reranker']}"
+    ):
+        st.markdown(f"**Chunks per collection** — {summary}")
+        for filename, count in per_file.most_common():
+            st.write(f"- `{filename}` ({count} chunks)")
+        st.markdown("**Active modules**")
+        st.json(components)
+
+
+def render_reply(message: dict[str, Any]) -> None:
+    """Draw one assistant reply from stored data, history included."""
+    st.markdown(message["content"])
+    if message.get("note"):
+        st.caption(message["note"])
+
+    sources = message.get("sources", [])
+    if not sources:
+        return
+
+    if message.get("promoted") is not None:
+        with st.expander("What re-ranking changed"):
+            left, right = st.columns(2)
+            left.markdown("**Before** (retriever order)")
+            left.write("\n".join(f"{i}. {c}" for i, c in enumerate(message["before"], 1)) or "-")
+            right.markdown("**After** (reranker order)")
+            right.write("\n".join(f"{i}. {c}" for i, c in enumerate(message["after"], 1)) or "-")
+            if message["promoted"]:
+                st.success(f"Promoted into the top {len(message['after'])}: {', '.join(message['promoted'])}")
+            else:
+                st.info("Same passages, reordered only.")
+
+    with st.expander(f"Sources ({len(sources)})"):
+        for rank, source in enumerate(sources, start=1):
+            st.markdown(f"**[{rank}] {source['citation']}** — score {source['score']:.3f} ({source['stage']})")
+            st.text(source["text"])
+
+    if timings := message.get("timings"):
+        st.caption(" · ".join(f"{name}: {ms:.0f} ms" for name, ms in timings.items()))
+
+
+def build_message(pipeline: RAGPipeline, question: str) -> dict[str, Any]:
+    """Run the pipeline and store everything needed to redraw the reply."""
+    answer = pipeline.answer(question)
+    sources = [
+        {
+            "citation": scored.chunk.citation,
+            "text": scored.chunk.text,
+            "score": float(scored.score),
+            "stage": scored.stage,
+        }
+        for scored in answer.sources
+    ]
+
+    message: dict[str, Any] = {
+        "id": uuid.uuid4().hex,
+        "role": "assistant",
+        "content": answer.answer,
+        "sources": sources,
+        "timings": {name: value * 1000 for name, value in answer.timings.items()},
+    }
+
+    if pipeline.config.rerank.enabled and answer.candidates:
+        before = [c.chunk.citation for c in answer.candidates[: len(answer.sources)]]
+        after = [s["citation"] for s in sources]
+        message |= {"before": before, "after": after,
+                    "promoted": [c for c in after if c not in before]}
+
+    if pipeline.describe()["generator"] == "extractive":
+        message["note"] = (
+            "No LLM backend found, so this answer is extractive: sentences copied from "
+            "the sources. Start Ollama or set OPENAI_API_KEY for generated prose."
+        )
+    return message
+
+
+def suggested_questions(pipeline: RAGPipeline) -> dict[str, str]:
+    """Starter questions built from the indexed documents, not hard-coded.
+
+    Whatever is in the corpus decides what is offered, so they still make
+    sense after the user replaces every document with their own.
+    """
+    return {
+        topic: f"What do the documents say about {topic}?"
+        for topic in suggest_topics(pipeline.chunks)
+    }
+
+
+st.title("Ask your documents")
+st.caption(
+    "Upload documents on any subject and ask questions about them. Every "
+    "answer is built only from the passages retrieved from your files, and "
+    "each one is quoted with the document and page it came from, so nothing "
+    "has to be taken on trust. Retrieval runs through the Naive, Advanced "
+    "and Modular RAG architectures, switchable in the sidebar."
+)
+
+# Rendered first so it sits at the top of the sidebar: which documents
+# may answer matters more than how the pipeline is wired.
+settings = {"exclude": documents_panel()}
+settings |= sidebar()
+settings["corpus"] = corpus.fingerprint(CORPUS_DIR)
+
+# Rendered before the slow indexing below, so the input is on screen
+# immediately instead of appearing only once the corpus is ready.
+prompt = st.chat_input(
+    placeholder="Ask a question about your documents...",
+    submit_mode="disable",
+    key="question",
+)
+
+messages: list[dict[str, Any]] = st.session_state.setdefault("messages", [])
+
+try:
+    with st.spinner("Indexing the corpus (chunking, embedding, storing)..."):
+        pipeline = load_pipeline(**settings)
+except Exception as exc:
+    st.error(f"Could not build the pipeline: {exc}")
+    if settings["exclude"]:
+        st.info(
+            "**Answer from** is set to *My documents only*, and none of "
+            "your documents could be read - a scanned PDF counts as "
+            "unreadable. Add a readable one, or switch back to "
+            "*Everything indexed*."
+        )
+    else:
+        st.info(
+            "Drop PDF, TXT, MD, DOCX or PPTX files into `data/raw/custom/` and reload. "
+            "To fetch the public papers: `python scripts/download_corpus.py`"
+        )
+    # st.stop() rather than return: a page module is a script, not a function.
+    st.stop()
+
+unreadable_documents(pipeline)
+corpus_summary(pipeline)
+
+for message in messages:
+    with st.chat_message(message["role"]):
+        if message["role"] == "user":
+            st.markdown(message["content"])
+        else:
+            render_reply(message)
+
+if not messages and (suggestions := suggested_questions(pipeline)):
+    offered = st.empty()
+    with offered.container():
+        st.caption("Topics found in the indexed documents:")
+        with st.container(horizontal=True):
+            for topic, question in suggestions.items():
+                if st.button(topic, key=f"suggest_{topic}", icon=":material/search:"):
+                    prompt = question
+    if prompt:
+        offered.empty()
+
+if not prompt:
+    st.stop()
+
+messages.append({"id": uuid.uuid4().hex, "role": "user", "content": prompt})
+with st.chat_message("user"):
+    st.markdown(prompt)
+
+with st.chat_message("assistant"):
+    with st.spinner("Retrieving and generating..."):
+        reply = build_message(pipeline, prompt)
+    render_reply(reply)
+messages.append(reply)

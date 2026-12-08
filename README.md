@@ -336,7 +336,11 @@ problem.
 
 ```
 advanced-ai-hw/
-├── app.py                  Streamlit interface
+├── app.py                  entry point: page config and navigation
+├── app_pages/
+│   ├── assistant.py        the chat interface
+│   ├── privacy.py          what leaves the machine, and what does not
+│   └── terms.py            what the project is and does not promise
 ├── requirements.txt
 ├── src/rag/
 │   ├── config.py           all settings; naive() and advanced() presets
