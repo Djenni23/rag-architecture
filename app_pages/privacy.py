@@ -4,9 +4,18 @@ The same code serves two very different situations - a laptop and a shared
 host - and the honest answer differs between them, so the page says which
 one you are looking at rather than making one claim for both.
 """
+import sys
+from pathlib import Path
+
 import streamlit as st
 
-from deployment import PUBLIC_DEMO
+# See the note in assistant.py: a page cannot assume the host put the
+# repository root on sys.path.
+_ROOT = str(Path(__file__).resolve().parents[1])
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+from deployment import PUBLIC_DEMO  # noqa: E402
 
 st.title("Privacy")
 st.caption("Last reviewed 8 December 2026")

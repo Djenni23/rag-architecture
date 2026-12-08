@@ -19,7 +19,14 @@ from typing import Any
 import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+# Both entries, and neither is the host's job. Streamlit puts the folder of
+# the script it launched on sys.path when run from a terminal; Streamlit
+# Community Cloud does not, and the deployed app died importing deployment
+# from a root that was never there.
+for _path in (PROJECT_ROOT, PROJECT_ROOT / "src"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 from rag import corpus  # noqa: E402
 from rag.config import RAGConfig  # noqa: E402
