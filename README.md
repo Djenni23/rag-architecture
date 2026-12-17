@@ -453,6 +453,23 @@ RAG_PUBLIC_DEMO = "1"
 The Privacy page branches on the same signal and describes the hosted case
 rather than the local one.
 
+**Generated answers on a hosted instance.** A host cannot reach Ollama, so
+without a remote endpoint the app falls back to the extractive baseline:
+sentences copied from the retrieved passages, never composed into an answer.
+Any OpenAI-compatible endpoint fixes that, OpenAI's own or another provider's,
+set in the same Secrets box:
+
+```toml
+OPENAI_API_KEY = "..."                               # required
+OPENAI_BASE_URL = "https://api.groq.com/openai/v1"   # omit for OpenAI itself
+RAG_OPENAI_MODEL = "llama-3.3-70b-versatile"         # omit for gpt-4o-mini
+```
+
+`app.py` copies these into the environment before any page builds a pipeline,
+so `src/rag/` stays a library that never imports Streamlit. With no key the
+app keeps working on the extractive backend, which is why the key is optional
+and the fallback is not an error path.
+
 **Memory is the constraint.** Community Cloud guarantees about 690 MB per
 app and allows up to 2.7 GB. PyTorch and the two models fit, but not with
 room to spare, which is why `requirements.txt` asks for CPU-only wheels

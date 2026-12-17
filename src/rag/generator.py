@@ -98,14 +98,29 @@ class OllamaGenerator:
 
 
 class OpenAIGenerator:
-    """OpenAI backend, used only when OPENAI_API_KEY is set."""
+    """Any OpenAI-compatible chat endpoint, used when OPENAI_API_KEY is set.
+
+    The dialect is not OpenAI's property: Groq, OpenRouter and Together
+    serve the same ``/chat/completions`` contract, and pointing
+    ``OPENAI_BASE_URL`` at one of them is the whole difference. It matters
+    here because a hosted deployment cannot reach Ollama, so without a
+    remote endpoint this project has no generative backend at all - and
+    some of those providers are free, where OpenAI is not.
+
+    Everything is read at construction rather than at import: on Streamlit
+    Community Cloud the secrets reach the process after this module is
+    imported, and a value captured in a dataclass default would be the one
+    from before they arrived.
+    """
 
     name = "openai"
 
     def __init__(self, config: GenerationConfig) -> None:
         self.config = config
         self.api_key = os.getenv("OPENAI_API_KEY", "")
-        self.model_name = config.openai_model
+        base = config.openai_base_url or os.getenv("OPENAI_BASE_URL", "") or "https://api.openai.com/v1"
+        self.base_url = base.rstrip("/")
+        self.model_name = os.getenv("RAG_OPENAI_MODEL", "") or config.openai_model
 
     def available(self) -> bool:
         return bool(self.api_key)
@@ -123,7 +138,7 @@ class OpenAIGenerator:
             }
         ).encode("utf-8")
         request = urllib.request.Request(
-            "https://api.openai.com/v1/chat/completions", data=payload,
+            f"{self.base_url}/chat/completions", data=payload,
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
         )
         try:
@@ -180,7 +195,15 @@ class ExtractiveGenerator:
             return "The provided documents do not contain enough information to answer this question."
         scored.sort(key=lambda item: -item[0])
         chosen = scored[: self.max_sentences]
-        return " ".join(f"{sentence} {marker}" for _, sentence, marker in chosen)
+        quoted = " ".join(f"{sentence} {marker}" for _, sentence, marker in chosen)
+        # An opening line, because without one the reply begins in the middle
+        # of somebody's paragraph and reads as a paste rather than as an
+        # answer. It says what the sentences are - quotations, not prose
+        # written for the question - which is the one thing a reader has to
+        # know to judge what follows. It claims nothing about the content,
+        # and carries no question mark: a question quoted as an answer is
+        # exactly the failure the sentence filter above exists to prevent.
+        return f"Here is what your documents say, in their own words:\n\n{quoted}"
 
 
 def build_generator(config: GenerationConfig | None = None) -> Generator:

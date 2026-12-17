@@ -74,6 +74,12 @@ class GenerationConfig:
     backend: str = "auto"  # auto | ollama | openai | extractive
     model_name: str = os.getenv("RAG_LLM_MODEL", "llama3.2")
     openai_model: str = os.getenv("RAG_OPENAI_MODEL", "gpt-4o-mini")
+    # Any OpenAI-compatible endpoint, not OpenAI's alone: Groq, OpenRouter
+    # and Together all speak the same /chat/completions dialect, and some of
+    # them have a free tier, which is the difference between this project
+    # having a generative backend on a hosted deployment and not having one.
+    # Empty means OpenAI itself.
+    openai_base_url: str = os.getenv("OPENAI_BASE_URL", "")
     ollama_url: str = os.getenv("OLLAMA_URL", "http://localhost:11434")
     temperature: float = 0.1  # low: we want grounded answers, not creativity
     max_tokens: int = 600

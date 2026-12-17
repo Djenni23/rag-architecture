@@ -10,9 +10,26 @@ Run:  streamlit run app.py
 """
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from deployment import setting  # noqa: E402
+
+# The generation backend is configured through the environment, because the
+# pipeline in src/rag/ is a library and has no business importing Streamlit.
+# On Streamlit Community Cloud the same values arrive as secrets instead, so
+# they are copied across once, here, before any page builds a pipeline.
+# setdefault, not assignment: a real environment variable set by whoever is
+# running the app wins over a secret committed to a deployment.
+for _name in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "RAG_OPENAI_MODEL", "OLLAMA_URL"):
+    _value = setting(_name)
+    if _value:
+        os.environ.setdefault(_name, _value)
 
 # A PNG rather than a Material Symbol: the symbol is drawn by the browser
 # through a web font, and a cached default favicon can sit in front of it
