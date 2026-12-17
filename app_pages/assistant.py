@@ -248,12 +248,20 @@ def sidebar() -> dict[str, Any]:
         top_k = st.slider("Passages used to answer", 1, 10, 5)
         candidate_k = st.slider("Candidates before re-ranking", top_k, 50, max(20, top_k))
 
-    with st.sidebar.expander("Chunking", icon=":material/content_cut:"):
-        strategy = st.selectbox("Strategy", ["recursive", "sentence", "fixed"])
+    # Chunking and the models were two sections. They are one, because from
+    # the user's side they are the same decision: both rebuild the index, and
+    # how long that takes is the thing worth knowing *before* touching either
+    # - which is why the warning now sits above the controls that cause it
+    # rather than under the last of them.
+    with st.sidebar.expander("Indexing and models", icon=":material/content_cut:"):
+        st.caption(
+            "Changing anything here rebuilds the index, which takes a couple "
+            "of minutes the first time for each combination."
+        )
+        strategy = st.selectbox("Chunking strategy", ["recursive", "sentence", "fixed"])
         chunk_size = st.slider("Chunk size (characters)", 200, 2000, 800, step=100)
         overlap = st.slider("Overlap (characters)", 0, 400, 120, step=20)
-
-    with st.sidebar.expander("Models", icon=":material/network_node:"):
+        st.divider()
         options = ["auto", "sentence-transformers", "hashing"]
         preferred = os.getenv("RAG_EMBEDDING_BACKEND", "auto")
         embedding = st.selectbox(
@@ -264,10 +272,6 @@ def sidebar() -> dict[str, Any]:
         generation = st.selectbox(
             "Generation", ["auto", "ollama", "openai", "extractive"],
             help="auto picks the first backend available: Ollama, then OpenAI, then extractive",
-        )
-        st.caption(
-            "Changing a setting rebuilds the index, which takes a couple of "
-            "minutes the first time for each combination."
         )
 
     st.sidebar.caption("Every module is swappable - the Modular RAG property of slide 20.")
@@ -336,6 +340,28 @@ def count_of(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
+_MARKDOWN_SPECIALS = str.maketrans({char: "\\" + char for char in r"\`*_{}[]()#+-.!|<>~"})
+
+
+def as_quotation(text: str) -> str:
+    """A retrieved passage, ready for ``st.markdown`` as a block quotation.
+
+    The passage is somebody's document, not markup. A stray ``#`` at the
+    start of a line in a slide deck must read as a hash and not quietly
+    become a heading, and a word wrapped in asterisks must keep its
+    asterisks, so every special character is escaped before anything else
+    happens. A blank line ends a quotation in markdown, so the blank lines
+    inside the passage are kept as quoted empty lines instead: the whole
+    passage stays in one block, which is what makes it read as a quotation
+    of the source rather than as the assistant's own words.
+    """
+    escaped = text.strip().translate(_MARKDOWN_SPECIALS)
+    return "\n".join(
+        f"> {line.strip()}" if line.strip() else ">"
+        for line in escaped.splitlines()
+    )
+
+
 def render_reply(message: dict[str, Any]) -> None:
     """Draw one assistant reply from stored data, history included."""
     # A refusal is not an answer and must not be dressed as one: it is the
@@ -368,8 +394,23 @@ def render_reply(message: dict[str, Any]) -> None:
     label = "Closest passages" if declined else "Sources"
     with st.expander(f"{label} ({len(sources)})"):
         for rank, source in enumerate(sources, start=1):
-            st.markdown(f"**[{rank}] {source['citation']}** — score {source['score']:.3f} ({source['stage']})")
-            st.text(source["text"])
+            # One bordered card per passage, so where one source ends and the
+            # next begins is visible without counting. The passage itself was
+            # st.text(): faithful, and a wall of grey monospace that nobody
+            # reads, which defeats the point of quoting the evidence at all.
+            with st.container(border=True):
+                st.markdown(f"**{rank}. {source['citation']}**")
+                st.markdown(as_quotation(source["text"]))
+                # The score is a raw retriever output: a fused rank for hybrid
+                # search, an unbounded cross-encoder logit after re-ranking.
+                # It can be compared with the other passages of this reply and
+                # means nothing on its own, so it is not dressed up as a
+                # percentage or a bar - that would be inventing a scale the
+                # number does not have. It keeps its place for the reader
+                # checking the pipeline, in a caption under the passage
+                # instead of in the heading, where it used to be the first
+                # thing read and the least useful.
+                st.caption(f"{source['stage']} · score {source['score']:.3f}")
 
     if timings := message.get("timings"):
         st.caption(" · ".join(f"{name}: {ms:.0f} ms" for name, ms in timings.items()))
@@ -461,10 +502,30 @@ prompt = st.chat_input(
 
 messages: list[dict[str, Any]] = st.session_state.setdefault("messages", [])
 
+# What the first visitor is actually waiting for. The spinner below says the
+# corpus is being indexed, which is true and tells them nothing about how long
+# to wait: on a cold container the embedding and re-ranking models are being
+# downloaded first, and a minute of silence looks like a broken page.
+#
+# Shown in a placeholder rather than behind a condition, and emptied as soon
+# as the pipeline is ready: it is on screen for exactly as long as the wait
+# it explains. A warm cache returns immediately and the note barely appears,
+# which is the honest behaviour - there is nothing to warn about then.
+loading_note = st.empty()
+loading_note.info(
+    "**First load takes about a minute.** The embedding and re-ranking models "
+    "are downloaded, then the documents are chunked and indexed. Both are "
+    "cached afterwards, so questions are answered in seconds.",
+    icon=":material/hourglass_top:",
+)
+
 try:
     with st.spinner("Indexing the corpus (chunking, embedding, storing)..."):
         pipeline = load_pipeline(**settings)
 except Exception as exc:
+    # The wait is over either way, and leaving the note above an error message
+    # would read as if the load were still running.
+    loading_note.empty()
     st.error(f"Could not build the pipeline: {exc}")
     if settings["exclude"]:
         st.info(
@@ -481,8 +542,28 @@ except Exception as exc:
     # st.stop() rather than return: a page module is a script, not a function.
     st.stop()
 
+loading_note.empty()
+
 unreadable_documents(pipeline)
 corpus_summary(pipeline)
+
+# Only when there is something to clear, and above the conversation rather
+# than below it: the button belongs where the thread starts, and a page whose
+# last element moves as the thread grows is harder to use.
+if messages:
+    _, clear = st.columns([0.65, 0.35], vertical_alignment="center")
+    if clear.button(
+        "Clear conversation",
+        icon=":material/delete_sweep:",
+        width="stretch",
+        help="Removes the questions and answers on screen. The documents and "
+        "the index are untouched.",
+    ):
+        # clear(), not a reassignment: this name is an alias of the list held
+        # in session state, and rebinding it would leave the stored thread in
+        # place. The rerun redraws the page without it.
+        messages.clear()
+        st.rerun()
 
 for message in messages:
     with st.chat_message(message["role"]):
