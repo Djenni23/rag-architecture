@@ -350,6 +350,7 @@ advanced-ai-hw/
 ├── app.py                  entry point: page config and navigation
 ├── app_pages/
 │   ├── assistant.py        the chat interface
+│   ├── evaluation.py       the measured results, read from eval/results/
 │   ├── privacy.py          what leaves the machine, and what does not
 │   └── terms.py            what the project is and does not promise
 ├── requirements.txt

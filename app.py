@@ -1,9 +1,10 @@
 """Entry point: page configuration and navigation.
 
-The assistant is one page among three. The other two state, in plain words,
-what the application does with the documents it is given and what it does
-not promise - claims that are checkable against the source in this
-repository rather than boilerplate.
+The assistant is one page among four. Evaluation reports how well retrieval
+measurably works rather than how well it feels to use. Privacy and Terms
+state, in plain words, what the application does with the documents it is
+given and what it does not promise - claims that are checkable against the
+source in this repository rather than boilerplate.
 
 Run:  streamlit run app.py
 """
@@ -27,7 +28,7 @@ st.set_page_config(
     layout="centered",
 )
 
-# Three pages, so the navigation sits on top and leaves the sidebar to the
+# Four pages, so the navigation sits on top and leaves the sidebar to the
 # assistant's own controls.
 page = st.navigation(
     [
@@ -40,6 +41,16 @@ page = st.navigation(
                 "Ask questions about your own documents. Every answer quotes "
                 "the passages it was built from, with the file and page each "
                 "one came from."
+            ),
+        ),
+        st.Page(
+            "app_pages/evaluation.py",
+            title="Evaluation",
+            icon=":material/insights:",
+            help=(
+                "How well retrieval actually works: the three architectures "
+                "measured on a fixed question set, with the metrics of "
+                "slide 51."
             ),
         ),
         st.Page(
