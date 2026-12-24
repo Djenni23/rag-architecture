@@ -610,6 +610,43 @@ def test_full_pipeline_on_the_course_corpus():
     assert set(answer.timings) >= {"retrieval", "rerank", "generation"}
 
 
+def test_a_failed_generator_falls_back_to_extraction_not_to_a_raw_passage():
+    """When the LLM call fails, what replaces it must still be an answer.
+
+    Printing the best passage raw shows whatever the document happens to
+    hold at that point - in a revision guide, the question itself and the
+    number of the next one - so a failure read as the system repeating the
+    question back. The extractive backend quotes the same corpus but picks
+    sentences that answer, and declines when none do.
+    """
+    from rag.pipeline import RAGPipeline
+
+    config = RAGConfig.advanced()
+    config.embedding.backend = "hashing"
+    config.rerank.backend = "lexical"
+    config.generation.backend = "extractive"
+
+    pipeline = RAGPipeline(config, label="test").index(persist=False)
+
+    class Broken:
+        name, model_name = "broken", "broken"
+
+        def available(self) -> bool:
+            return True
+
+        def generate(self, query, chunks):
+            raise RuntimeError("OpenAI API error 403")
+
+    pipeline.generator = Broken()
+    answer = pipeline.answer("Which metrics are used to evaluate retrieval?")
+
+    assert "generation unavailable" in answer.answer, "the failure should still be stated"
+    assert "Most relevant passage" not in answer.answer, "a raw passage was printed"
+    assert "in their own words" in answer.answer or "do not contain enough" in answer.answer, (
+        f"the fallback was not the extractive backend: {answer.answer[:200]}"
+    )
+
+
 def test_naive_and_advanced_differ_in_components():
     naive, advanced = RAGConfig.naive(), RAGConfig.advanced()
     assert (naive.retrieval.mode, naive.rerank.enabled) == ("dense", False)

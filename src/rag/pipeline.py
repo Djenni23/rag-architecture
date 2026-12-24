@@ -20,7 +20,7 @@ from typing import Any
 from .chunking import Chunk, chunk_corpus
 from .config import RAGConfig
 from .embeddings import Embedder, build_embedder
-from .generator import Generator, build_generator
+from .generator import ExtractiveGenerator, Generator, build_generator
 from .loaders import LoadFailure, load_corpus
 from .reranker import Reranker, build_reranker
 from .retriever import Retriever, build_retriever
@@ -215,8 +215,16 @@ class RAGPipeline:
             assert self.generator is not None  # guaranteed by _require_index above
             text = self.generator.generate(query, sources)
         except Exception as exc:
-            logger.error("Generation failed (%s); returning retrieved passages", exc)
-            text = f"[generation unavailable: {exc}]\n\nMost relevant passage:\n{sources[0].chunk.text}"
+            # Fall back to the extractive backend rather than printing the
+            # best passage raw. A passage is whatever the document happens
+            # to contain - in a revision guide, the question itself, its
+            # number and the question after it - and showing it under a
+            # failure message reads as the system answering a question with
+            # that question. The extractive backend quotes the same corpus
+            # but selects sentences that answer, and declines when none do.
+            logger.error("Generation failed (%s); falling back to extraction", exc)
+            text = ExtractiveGenerator(self.config.generation).generate(query, sources)
+            text = f"[generation unavailable: {exc}]\n\n{text}"
         timings["generation"] = time.perf_counter() - started
 
         return RAGAnswer(

@@ -23,6 +23,13 @@ from .vectorstore import ScoredChunk
 
 logger = logging.getLogger(__name__)
 
+# Sent on every outbound call. Without one, urllib announces itself as
+# "Python-urllib/3.x", and Groq sits behind Cloudflare, which refuses that
+# signature with HTTP 403 and its own error code 1010 - a reply that names
+# neither the key nor the model and so reads as a credentials problem. Any
+# honest identifier is enough; this one names the project and nobody.
+USER_AGENT = "ask-your-documents/1.0"
+
 SYSTEM_PROMPT = """You are a retrieval-augmented assistant.
 Answer the user's question using ONLY the numbered context passages provided.
 
@@ -139,7 +146,11 @@ class OpenAIGenerator:
         ).encode("utf-8")
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions", data=payload,
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": USER_AGENT,
+            },
         )
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
