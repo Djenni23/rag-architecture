@@ -303,6 +303,106 @@ def test_the_extractive_answer_skips_questions_found_in_the_source():
     assert "?" not in answer, f"a question was quoted as an answer: {answer}"
 
 
+def _extractive(text: str, *, passages: int = 1) -> tuple[object, object]:
+    """An extractive generator and one passage of ``text``, repeated if asked."""
+    from rag.chunking import Chunk
+    from rag.config import GenerationConfig
+    from rag.generator import ExtractiveGenerator
+    from rag.vectorstore import ScoredChunk
+
+    chunks = [
+        ScoredChunk(Chunk(chunk_id=f"c{i}", text=text, source="guide.docx", metadata={}), 1.0)
+        for i in range(passages)
+    ]
+    return ExtractiveGenerator(GenerationConfig()), chunks
+
+
+def test_an_exam_instruction_is_not_quoted_as_the_answer_to_it():
+    """Exam papers phrase the question as an order, with a full stop.
+
+    "Q1. Define software metrics." ends in a period, not a question mark,
+    so punctuation alone cannot tell it from the sentence that answers -
+    and being the asker's wording verbatim, it scores higher.
+    """
+    generator, chunks = _extractive(
+        "Q1. Define software metrics and explain the main stages of measurement. "
+        "A software metric is a quantitative measure of the degree to which a "
+        "system possesses some property."
+    )
+    answer = generator.generate("What are software metrics?", chunks)
+    assert "A software metric is a quantitative measure" in answer, "the answer was dropped"
+    assert "Define software metrics" not in answer, f"the exam instruction was quoted: {answer}"
+
+
+def test_a_question_written_as_a_heading_is_not_glued_to_its_answer():
+    """A heading carries no full stop; its line break is its punctuation.
+
+    Without treating that line end as a sentence boundary, the question and
+    the answer below it are one sentence, and quoting the answer means
+    quoting the question with it.
+    """
+    generator, chunks = _extractive(
+        "Question 6: Explain the main stages of mathematical modeling\n"
+        "The main stages are to define the problem, identify the variables, "
+        "and revise the model if needed."
+    )
+    answer = generator.generate("What are the main stages of mathematical modeling?", chunks)
+    assert "The main stages are to define the problem" in answer, "the answer was dropped"
+    assert "Question 6" not in answer, f"the question heading was quoted: {answer}"
+
+
+def test_a_question_paper_with_no_answers_is_declined_not_quoted():
+    """A multiple-choice paper contains questions and options, no answers.
+
+    Every line of it matches the asker's wording, so quoting the best match
+    asserts something the document never says. Declining is the only honest
+    reply, and it is the same refusal the LLM prompt asks for.
+    """
+    generator, chunks = _extractive(
+        "Software Metrics - Questions 1-49\n"
+        "Q1. Which of the following best represents a direct measurement?\n"
+        "A) Number of defects found\n"
+        "B) Productivity (LOC per effort)\n"
+        "Q2. In GQM, the main purpose of questions is to:\n"
+        "A) Define metrics\n"
+        "B) Break goals into measurable parts\n"
+    )
+    answer = generator.generate("What is a software metric?", chunks)
+    assert answer == (
+        "The provided documents do not contain enough information to answer this question."
+    ), f"a question paper was quoted as if it answered: {answer}"
+
+
+def test_a_sentence_found_in_two_passages_is_quoted_once_with_both_citations():
+    """Neighbouring chunks overlap by design, so a sentence arrives twice.
+
+    Printed twice it reads as two documents agreeing, which is a claim the
+    corpus does not make.
+    """
+    generator, chunks = _extractive(
+        "Research findings may not apply to other populations because every "
+        "study has limitations.",
+        passages=2,
+    )
+    answer = generator.generate("Why do research findings not generalize?", chunks)
+    assert answer.count("may not apply to other populations") == 1, f"quoted twice: {answer}"
+    assert "[1][2]" in answer, f"both passages should be cited: {answer}"
+
+
+def test_a_line_break_inside_a_sentence_is_not_a_sentence_boundary():
+    """A PDF wraps lines mid-sentence; the course deck is a PDF.
+
+    Treating every line end as a boundary would quote fragments, so only a
+    blank line or a question heading ends a sentence.
+    """
+    generator, chunks = _extractive(
+        "To speed up the process of querying information out of very \n"
+        "specific documents such as maintenance PDFs, papers and slides."
+    )
+    answer = generator.generate("How does RAG speed up querying specific documents?", chunks)
+    assert "out of very specific documents" in answer, f"the sentence was cut: {answer}"
+
+
 # -------------------------------------------------------------- topic mining
 def test_phrases_do_not_bridge_dropped_words():
     assert "rank fusion" in phrases(["reciprocal", "rank", "fusion"])
