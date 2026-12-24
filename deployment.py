@@ -24,6 +24,31 @@ def setting(name: str) -> str:
     return str(value if value is not None else os.getenv(name, ""))
 
 
+def export_backend_settings() -> None:
+    """Copy the generation backend's secrets into the environment.
+
+    The pipeline in src/rag/ is a library and has no business importing
+    Streamlit, so it is configured through the environment. On Streamlit
+    Community Cloud the same values arrive as secrets instead, and this
+    copies them across before any page builds a pipeline. setdefault, not
+    assignment: a real environment variable set by whoever runs the app
+    wins over a secret stored in a deployment.
+
+    It lives here, and runs when this module is imported, because a host
+    can be pointed at any file in the repository. A deployment whose main
+    file is a page never executes app.py, and a key read only there would
+    be silently absent: the app would answer extractively and look merely
+    dull rather than misconfigured.
+    """
+    for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "RAG_OPENAI_MODEL", "OLLAMA_URL"):
+        value = setting(name)
+        if value:
+            os.environ.setdefault(name, value)
+
+
+export_backend_settings()
+
+
 def _hosted() -> bool:
     """True when something other than a laptop is running this.
 

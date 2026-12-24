@@ -23,6 +23,31 @@ sys.path.insert(0, str(PROJECT_ROOT))
 os.environ.setdefault("RAG_EMBEDDING_BACKEND", "hashing")
 
 
+def test_the_backend_secrets_reach_the_environment_from_any_entry_point() -> None:
+    """A host can be pointed at a page, which never executes app.py.
+
+    The key would then be absent and the app would answer extractively -
+    working, quoting, and looking merely dull rather than misconfigured.
+    So the copy belongs to the module every page imports, not to the entry
+    point, and an environment variable still wins over a stored secret.
+    """
+    import deployment
+
+    stored = {"OPENAI_API_KEY": "from-secrets", "RAG_OPENAI_MODEL": "from-secrets"}
+    original_setting, original_env = deployment.setting, dict(os.environ)
+    deployment.setting = lambda name: stored.get(name, "")
+    os.environ.pop("OPENAI_API_KEY", None)
+    os.environ["RAG_OPENAI_MODEL"] = "set-by-the-operator"
+    try:
+        deployment.export_backend_settings()
+        assert os.environ.get("OPENAI_API_KEY") == "from-secrets", "the secret never arrived"
+        assert os.environ["RAG_OPENAI_MODEL"] == "set-by-the-operator", "a secret overrode the environment"
+    finally:
+        deployment.setting = original_setting
+        os.environ.clear()
+        os.environ.update(original_env)
+
+
 def test_app_renders_without_exception() -> None:
     from streamlit.testing.v1 import AppTest
 
