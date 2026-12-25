@@ -462,13 +462,27 @@ set in the same Secrets box:
 ```toml
 OPENAI_API_KEY = "..."                               # required
 OPENAI_BASE_URL = "https://api.groq.com/openai/v1"   # omit for OpenAI itself
-RAG_OPENAI_MODEL = "llama-3.3-70b-versatile"         # omit for gpt-4o-mini
+RAG_OPENAI_MODEL = "openai/gpt-oss-120b"             # omit for gpt-4o-mini
 ```
 
-`app.py` copies these into the environment before any page builds a pipeline,
-so `src/rag/` stays a library that never imports Streamlit. With no key the
-app keeps working on the extractive backend, which is why the key is optional
-and the fallback is not an error path.
+Model names expire: Groq retired `llama-3.3-70b-versatile` in August 2026,
+and a retired name answers with HTTP 404 rather than with anything that says
+so. Its deprecation page lists the current replacements.
+
+`deployment.py` copies these into the environment before any page builds a
+pipeline, so `src/rag/` stays a library that never imports Streamlit. It is
+done there rather than in `app.py` because a host is pointed at a main file
+and may be pointed at a page: a key read only by the entry point would be
+silently absent, and the app would answer extractively and look merely dull
+rather than misconfigured. With no key the app keeps working on the
+extractive backend, which is why the key is optional and the fallback is not
+an error path.
+
+**Say who is calling.** Groq sits behind Cloudflare, which refuses urllib's
+default `Python-urllib/3.x` signature with HTTP 403 and its own error code
+1010 - a reply that names neither the key nor the model, so a correctly
+configured deployment looks like a credentials problem. Every request
+therefore carries a `User-Agent`.
 
 **Memory is the constraint.** Community Cloud guarantees about 690 MB per
 app and allows up to 2.7 GB. PyTorch and the two models fit, but not with
