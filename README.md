@@ -347,9 +347,11 @@ problem.
 
 ```
 advanced-ai-hw/
-├── app.py                  entry point: page config and navigation
+├── app.py                  entry point: hands over to shell.py
+├── shell.py                page config and navigation, shared by both entry points
 ├── app_pages/
-│   ├── assistant.py        the chat interface
+│   ├── assistant.py        the entry point the deployed app is started from
+│   ├── chat.py             the chat interface
 │   ├── evaluation.py       the measured results, read from eval/results/
 │   ├── privacy.py          what leaves the machine, and what does not
 │   └── terms.py            what the project is and does not promise
@@ -422,8 +424,23 @@ re-ranker's.
 ## Running it publicly
 
 Live at **[ask-your-documents.streamlit.app](https://ask-your-documents.streamlit.app)**,
-on Streamlit Community Cloud: entry point `app.py`, dependencies in
-`requirements.txt`, deployed from this repository with no build step.
+on Streamlit Community Cloud: dependencies in `requirements.txt`, deployed
+from this repository with no build step.
+
+**Two files can start the application, and both have to.** The deployment
+was created pointing at `app_pages/assistant.py`, and Community Cloud has no
+setting that changes a deployed app's main file - only deleting the app and
+deploying it again, which means handing out the URL a second time.
+`st.navigation` and `st.set_page_config` take effect only in the script the
+host launched, so while that main file drew the chat and nothing else, the
+Evaluation, Privacy and Terms pages were reachable on a laptop and nowhere
+else, and the deployed tab carried neither the name nor the favicon. The
+navigation therefore lives in `shell.py`, which `app.py` and
+`app_pages/assistant.py` both call, and the chat moved into `chat.py` as one
+page among four - an entry script runs on every rerun, so anything it draws
+itself would sit underneath the other three pages as well.
+`test_the_hosted_entry_point_shows_the_whole_app` renders the app from the
+hosted entry point and walks the pages, so this cannot quietly come back.
 
 Streamlit needs a process that stays up - the session lives in the
 server's memory and talks to the browser over an open connection - so
@@ -471,10 +488,10 @@ so. Its deprecation page lists the current replacements.
 
 `deployment.py` copies these into the environment before any page builds a
 pipeline, so `src/rag/` stays a library that never imports Streamlit. It is
-done there rather than in `app.py` because a host is pointed at a main file
-and may be pointed at a page: a key read only by the entry point would be
-silently absent, and the app would answer extractively and look merely dull
-rather than misconfigured. With no key the app keeps working on the
+done there rather than in an entry point because this app has two of them,
+and the host launches the one that is not `app.py`: a key read only by
+`app.py` would be silently absent on the deployed app, which would answer
+extractively and look merely dull rather than misconfigured. With no key the app keeps working on the
 extractive backend, which is why the key is optional and the fallback is not
 an error path.
 

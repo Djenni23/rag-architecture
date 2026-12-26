@@ -133,6 +133,35 @@ def test_the_privacy_and_terms_pages_render() -> None:
         assert any(heading in t.value for t in app.title), f"{path} has no heading"
 
 
+def test_the_hosted_entry_point_shows_the_whole_app() -> None:
+    """The deployed app is not started from app.py, and used to show one page.
+
+    Community Cloud was pointed at app_pages/assistant.py and cannot be
+    repointed, so that file has to work as an entry script: st.navigation and
+    st.set_page_config only take effect in the script the host launched. While
+    it drew the chat alone, Evaluation, Privacy and Terms were reachable on a
+    laptop and nowhere else, which is the worst kind of defect to have in a
+    project that is graded by a live demo.
+    """
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(
+        str(PROJECT_ROOT / "app_pages" / "assistant.py"), default_timeout=600
+    )
+    app.run()
+
+    assert not app.exception, f"the hosted entry point raised: {[str(e) for e in app.exception]}"
+    assert any("Ask your documents" in t.value for t in app.title), "the assistant is not the default page"
+    assert app.chat_input, "the question input did not render"
+
+    # Pages are addressed relative to the main script, which here is the one
+    # inside app_pages/ - the host's doing, and the whole point of the test.
+    for page, heading in (("evaluation.py", "Evaluation"), ("privacy.py", "Privacy")):
+        app.switch_page(page).run()
+        assert not app.exception, f"{page} raised: {[str(e) for e in app.exception]}"
+        assert any(heading in t.value for t in app.title), f"{page} is unreachable from the hosted entry point"
+
+
 def test_the_public_demo_still_offers_uploading() -> None:
     """A shared deployment takes documents too, one session at a time.
 

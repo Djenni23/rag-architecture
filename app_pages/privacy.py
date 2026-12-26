@@ -9,7 +9,7 @@ from pathlib import Path
 
 import streamlit as st
 
-# See the note in assistant.py: a page cannot assume the host put the
+# See the note in chat.py: a page cannot assume the host put the
 # repository root on sys.path.
 _ROOT = str(Path(__file__).resolve().parents[1])
 if _ROOT not in sys.path:
