@@ -647,6 +647,41 @@ def test_a_failed_generator_falls_back_to_extraction_not_to_a_raw_passage():
     )
 
 
+def test_a_models_own_citation_markers_become_the_applications():
+    """gpt-oss cites the way a hosted file-search tool taught it.
+
+    It answers with 【2†L1-L9】 however plainly the prompt asks for [2], and
+    the reply then carries two citation systems at once - one of which the
+    page renders as itself, in a demo, next to the Sources list it fails to
+    match. A marker naming a passage that was never sent is dropped rather
+    than renumbered: pointing at nothing is worse than not pointing.
+    """
+    from rag.generator import tidy
+
+    tidied = tidy("Quantities characterize a problem \u30102\u2020L1-L9\u3011 \u30103\u2020L1-L8\u3011 .", passages=5)
+    assert tidied == "Quantities characterize a problem [2] [3].", tidied
+    assert tidy("Stated plainly \u301099\u2020L1-L4\u3011 .", passages=5) == "Stated plainly.", "a marker for a passage that does not exist was kept"
+    assert tidy("Already right [1] and [2][3].", passages=5) == "Already right [1] and [2][3]."
+
+
+def test_mathematics_survives_the_trip_to_the_page():
+    """A formula in an answer was being shown as its own source code.
+
+    Models delimit mathematics with \\( \\) and \\[ \\], and markdown reads a
+    backslash before a bracket as an escape and removes it, so a correct
+    answer about sample covariance reached the screen as
+    "[ s_{xy}= \\frac{...}{n-1} ]". Streamlit renders LaTeX between dollar
+    signs.
+    """
+    from rag.generator import tidy
+
+    answer = tidy(r"Computed with \[ s_{xy}= \frac{a}{n-1} \] where \(x_i\) is an observation.", passages=3)
+
+    assert "$$" in answer and "s_{xy}" in answer, f"the displayed formula was not converted: {answer}"
+    assert "$x_i$" in answer, f"the inline formula was not converted: {answer}"
+    assert "\\[" not in answer and "\\(" not in answer, "a raw LaTeX delimiter survived"
+
+
 def test_naive_and_advanced_differ_in_components():
     naive, advanced = RAGConfig.naive(), RAGConfig.advanced()
     assert (naive.retrieval.mode, naive.rerank.enabled) == ("dense", False)

@@ -39,7 +39,51 @@ Rules:
 3. If the passages do not contain the answer, say exactly: "The provided
    documents do not contain enough information to answer this question."
    Do not guess.
-4. Be concise and factual."""
+4. Be concise and factual.
+5. Cite with square brackets and nothing else: [1], or [2][3]. Never use
+   any other citation marker.
+6. Write mathematics as LaTeX between dollar signs: $s_{xy}$ within a
+   sentence, and $$ ... $$ on a line of its own for a displayed formula."""
+
+
+# A model trained against a hosted file-search tool cites the way that tool
+# taught it - 【2†L1-L9】: the passage number, a dagger, and the lines it
+# read - and gpt-oss-120b keeps the habit through a prompt that asks for
+# [2]. The application's own citations are [n], and that bracket renders as
+# itself, so an answer carrying both looks like two systems arguing. Rewrite
+# what names a passage we actually sent; drop what does not, because a
+# marker pointing nowhere is worse than no marker.
+_FILE_SEARCH_CITATION = re.compile(r"【\s*(\d+)[^】]*】")
+
+# Models write displayed mathematics as \[ ... \] and inline mathematics as
+# \( ... \). Markdown treats a backslash before a bracket as an escape and
+# eats it, so the page showed "[ s_{xy}= \frac{...}{n-1} ]" as plain text,
+# which is how a correct answer comes to look broken. Streamlit renders
+# LaTeX between dollar signs, which is what these become.
+_DISPLAYED_MATHS = re.compile(r"\\\[(.+?)\\\]", re.DOTALL)
+_INLINE_MATHS = re.compile(r"\\\((.+?)\\\)", re.DOTALL)
+
+
+def tidy(text: str, passages: int) -> str:
+    """Make a model's answer render the way the application cites and writes.
+
+    Applied to every backend's output, in one place, because this is about
+    what a language model emits rather than about which endpoint served it.
+    """
+    def numbered(match: "re.Match[str]") -> str:
+        number = int(match.group(1))
+        return f"[{number}]" if 1 <= number <= passages else ""
+
+    text, rewritten = _FILE_SEARCH_CITATION.subn(numbered, text)
+    text = _DISPLAYED_MATHS.sub(lambda m: f"\n$$\n{m.group(1).strip()}\n$$\n", text)
+    text = _INLINE_MATHS.sub(lambda m: f"${m.group(1).strip()}$", text)
+    if rewritten:
+        # A marker sat between a word and its full stop, and dropping or
+        # shortening it leaves the spaces behind. Only answers that carried
+        # one are touched: a passage quoted by the extractive backend is
+        # reproduced as the document wrote it.
+        text = re.sub(r" +([.,;:])", r"\1", text)
+    return text
 
 
 def format_context(chunks: list[ScoredChunk]) -> str:

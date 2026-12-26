@@ -20,7 +20,7 @@ from typing import Any
 from .chunking import Chunk, chunk_corpus
 from .config import RAGConfig
 from .embeddings import Embedder, build_embedder
-from .generator import ExtractiveGenerator, Generator, build_generator
+from .generator import ExtractiveGenerator, Generator, build_generator, tidy
 from .loaders import LoadFailure, load_corpus
 from .reranker import Reranker, build_reranker
 from .retriever import Retriever, build_retriever
@@ -226,6 +226,10 @@ class RAGPipeline:
             text = ExtractiveGenerator(self.config.generation).generate(query, sources)
             text = f"[generation unavailable: {exc}]\n\n{text}"
         timings["generation"] = time.perf_counter() - started
+
+        # One place, after every backend and after the fallback: what a
+        # model writes has to be rewritten the same way whoever generated it.
+        text = tidy(text, len(sources))
 
         return RAGAnswer(
             query=query, answer=text, sources=sources, candidates=candidates,
